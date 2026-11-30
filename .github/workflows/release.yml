@@ -1,0 +1,48 @@
+# Builds SnowDrift.exe on a Windows machine and posts it as a new release.
+# Runs whenever code is pushed to the main branch, or when started by hand from the Actions tab.
+name: Build and release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '**.cs'
+      - '**.csproj'
+      - '.github/workflows/release.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    env:
+      # Each run gets the next number: 1.0.1, 1.0.2, and so on.
+      APP_VERSION: 1.0.${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      # Self-contained + single file = one SnowDrift.exe that runs on a PC with nothing else installed.
+      - name: Build SnowDrift.exe
+        run: >
+          dotnet publish SnowDrift.csproj -c Release -r win-x64 --self-contained true
+          -p:PublishSingleFile=true
+          -p:IncludeNativeLibrariesForSelfExtract=true
+          -p:EnableCompressionInSingleFile=true
+          -p:DebugType=none
+          -p:Version=${{ env.APP_VERSION }}
+          -o publish
+
+      - name: Post the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >
+          gh release create "v${{ env.APP_VERSION }}" publish/SnowDrift.exe
+          --target "${{ github.sha }}"
+          --title "SnowDrift ${{ env.APP_VERSION }}"
+          --generate-notes

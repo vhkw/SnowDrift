@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Drawing.Drawing2D;
+using Microsoft.Win32;
 
 namespace SnowDrift;
 
@@ -144,12 +145,48 @@ internal sealed class SnowApp : ApplicationContext
 
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Clear settled snow", null, (s, e) => _sim.ClearSnow());
+
+        // If the app file has been moved since this was switched on, point Windows at where it is now.
+        bool startup = StartsWithWindows();
+        if(startup)
+            SetStartWithWindows(true);
+
+        ToolStripMenuItem autoStart = new ToolStripMenuItem("Start with Windows");
+        autoStart.Checked = startup;
+        autoStart.CheckOnClick = true;
+        autoStart.CheckedChanged += (s, e) => SetStartWithWindows(autoStart.Checked);
+        menu.Items.Add(autoStart);
+
+        menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Exit", null, (s, e) => Quit());
 
+        // The version number is in the tooltip, so it is easy to tell which release is running.
+        Version? version = typeof(SnowApp).Assembly.GetName().Version;
+
         _tray.Icon = MakeIcon();
-        _tray.Text = "SnowDrift";
+        _tray.Text = version == null ? "SnowDrift" : "SnowDrift " + version.ToString(3);
         _tray.ContextMenuStrip = menu;
         _tray.Visible = true;
+    }
+
+    // "Start with Windows" is a single entry in the current user's list of start-up programs.
+    // It needs no administrator rights and affects only the person who switched it on.
+    const string StartupKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+
+    static bool StartsWithWindows()
+    {
+        using RegistryKey? key = Registry.CurrentUser.OpenSubKey(StartupKey);
+
+        return key?.GetValue("SnowDrift") != null;
+    }
+
+    static void SetStartWithWindows(bool enabled)
+    {
+        using RegistryKey key = Registry.CurrentUser.CreateSubKey(StartupKey);
+        if(enabled)
+            key.SetValue("SnowDrift", "\"" + Environment.ProcessPath + "\"");
+        else
+            key.DeleteValue("SnowDrift", false);
     }
 
     void SetPaused(bool paused)
