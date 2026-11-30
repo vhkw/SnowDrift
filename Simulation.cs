@@ -1,0 +1,657 @@
+namespace SnowDrift;
+
+internal enum Intensity
+{
+    Light,
+    Medium,
+    Heavy
+}
+
+internal struct Flake
+{
+    public float X, Y;      // position, in overlay pixels
+    public float Vx, Vy;    // velocity, pixels per second
+    public float Term;      // the steady falling speed this flake settles to
+    public float Phase;     // offsets the side-to-side sway so flakes do not move in step
+    public float Sway;      // how strongly wind moves this flake
+    public float Grace;     // seconds before a knocked-loose flake is allowed to land again
+    public byte Sprite;     // which size of flake to draw (0 = smallest)
+    public byte Alpha;      // how opaque the flake is
+    public bool Lands;      // false = falls in front of windows and only settles on the floor
+}
+
+// Spots a window being shaken: several quick back-and-forth swings in a row.
+internal struct ShakeDetector
+{
+    int _direction;
+    float _travel;
+    int _reversals;
+    double _firstReversal;
+
+    public bool Update(float delta, double now, float minSwing)
+    {
+        if(delta == 0)
+            return false;
+
+        int direction = delta > 0 ? 1 : -1;
+        if(direction == _direction)
+        {
+            _travel += MathF.Abs(delta);
+            return false;
+        }
+
+        // The window just changed direction. Only a decent-sized swing counts, so hand jitter is ignored.
+        bool realSwing = _travel >= minSwing;
+        _direction = direction;
+        _travel = MathF.Abs(delta);
+        if(!realSwing)
+            return false;
+
+        if(_reversals == 0 || now - _firstReversal > 0.9)
+        {
+            _reversals = 1;
+            _firstReversal = now;
+            return false;
+        }
+
+        if(++_reversals < 3)
+            return false;
+
+        _reversals = 0;
+
+        return true;
+    }
+}
+
+// A horizontal edge that snow can settle on: the top of a window, or the floor of a monitor.
+// Snow depth is stored as one height per pixel column, which is what lets drifts be uneven.
+internal sealed class Ledge
+{
+    public IntPtr Hwnd;
+    public bool IsFloor;
+    public int Left, Right, Top;                 // overlay pixels; Right is exclusive
+    public float MaxH;                           // tallest the snow may get
+    public float[] H = Array.Empty<float>();     // snow height per column
+    public bool[] Covered = Array.Empty<bool>(); // true where another window is in front
+    public int Active;                           // frames of settling still to run
+    public bool Seen;
+    public float SpillLeft, SpillRight;          // snow that has slid off each end
+    public ShakeDetector ShakeX, ShakeY;
+
+    public int Width => Right - Left;
+}
+
+internal sealed class Simulation
+{
+    public const int MaxFlakes = 6000;
+    public const int SpriteCount = 8;
+
+    // Tuning values. These are first guesses and are the numbers to adjust once it is running.
+    const float DepositRate = 0.6f;     // how much each landed flake adds to a drift (higher = builds faster)
+    const float Slope = 0.5f;           // steepest a drift may be before it slumps
+    const float Smoothing = 0.04f;      // how quickly small bumps even out (0 = never)
+    const float LandChance = 0.6f;      // share of flakes that settle on windows; the rest fall past in front
+    const float WindowMaxSnow = 26f;    // tallest drift on a window, in pixels at 100% scaling
+    const float FloorMaxSnow = 55f;     // tallest drift on the floor
+    const float CursorRadius = 9f;      // size of the hole the cursor cuts
+    const float Gravity = 520f;
+
+    public readonly Flake[] Flakes = new Flake[MaxFlakes];
+    public int FlakeCount;
+    public readonly List<Ledge> Ledges = new();
+    public Intensity Intensity = Intensity.Medium;
+    public float Scale = 1f;
+
+    readonly Dictionary<IntPtr, Ledge> _byWindow = new();
+    readonly List<Ledge> _gone = new();
+    readonly Random _rng = new();
+    Rectangle[] _screens = Array.Empty<Rectangle>();
+    float[] _spawnDebt = Array.Empty<float>();
+    int _width, _height;
+    double _time;
+    float _wind;
+    float _cursorX, _cursorY;
+    bool _hasCursor;
+
+    public static float FlakeRadius(int sprite, float scale)
+    {
+        return (0.9f + 2.3f * sprite / (SpriteCount - 1)) * scale;
+    }
+
+    // Called at start-up and whenever the monitor layout changes. All rectangles are in overlay pixels.
+    public void Configure(Rectangle[] screens, Rectangle[] workAreas, int width, int height, float scale)
+    {
+        Scale = scale;
+        _width = width;
+        _height = height;
+        _screens = screens;
+        _spawnDebt = new float[screens.Length];
+        _hasCursor = false;
+
+        Ledges.Clear();
+        _byWindow.Clear();
+        FlakeCount = 0;
+
+        // One floor per monitor, sitting on top of the taskbar (or the screen edge if the taskbar is hidden).
+        for(int i = 0; i < screens.Length; i++)
+        {
+            Ledge floor = new Ledge();
+            floor.IsFloor = true;
+            floor.Left = screens[i].Left;
+            floor.Right = screens[i].Right;
+            floor.Top = workAreas[i].Bottom;
+            floor.MaxH = FloorMaxSnow * scale;
+            floor.H = new float[floor.Width];
+            floor.Covered = new bool[floor.Width];
+            Ledges.Add(floor);
+        }
+
+        // Start with snow already in the air so the screen is not empty for the first 20 seconds.
+        for(int i = 0; i < screens.Length; i++)
+        {
+            int count = (int)(SpawnPerSecond(screens[i]) * screens[i].Height / (75f * scale));
+            for(int n = 0; n < count; n++)
+                AddFalling(screens[i].Left + Rand() * screens[i].Width, screens[i].Top + Rand() * screens[i].Height);
+        }
+    }
+
+    public void ClearSnow()
+    {
+        foreach(Ledge l in Ledges)
+            Array.Clear(l.H);
+    }
+
+    public void Step(float dt, List<TrackedWindow> windows, Point origin, Point cursor)
+    {
+        _time += dt;
+        _wind = (MathF.Sin((float)_time * 0.11f) * 16f + MathF.Sin((float)_time * 0.37f + 1.7f) * 8f) * Scale;
+
+        SyncLedges(windows, origin, dt);
+        Plough(cursor.X, cursor.Y, dt);
+        Spawn(dt);
+        MoveFlakes(dt);
+
+        foreach(Ledge l in Ledges)
+            Settle(l);
+    }
+
+    // ---------------------------------------------------------------- flakes
+
+    float Rand()
+    {
+        return (float)_rng.NextDouble();
+    }
+
+    float Rand(float min, float max)
+    {
+        return min + (max - min) * Rand();
+    }
+
+    float SpawnPerSecond(Rectangle screen)
+    {
+        float density = Intensity == Intensity.Light ? 7f : Intensity == Intensity.Heavy ? 32f : 16f;
+
+        return density * (screen.Width / Scale) / 1000f;
+    }
+
+    void AddFalling(float x, float y)
+    {
+        if(FlakeCount >= MaxFlakes)
+            return;
+
+        // Squaring the random number makes small flakes much more common than big ones.
+        float u = Rand();
+        int sprite = Math.Min(SpriteCount - 1, (int)(u * u * SpriteCount));
+        float size = sprite / (float)(SpriteCount - 1);
+
+        Flake f = default;
+        f.X = x;
+        f.Y = y;
+        f.Term = (38f + 60f * size + Rand(0f, 14f)) * Scale;
+        f.Vy = f.Term;
+        f.Phase = Rand(0f, MathF.Tau);
+        f.Sway = Rand(0.6f, 1.4f);
+        f.Sprite = (byte)sprite;
+        f.Alpha = (byte)Rand(130f, 255f);
+        f.Lands = Rand() < LandChance;
+        Flakes[FlakeCount++] = f;
+    }
+
+    // A flake knocked off a drift: it starts with a shove, then gravity takes over.
+    void AddLoose(float x, float y, float vx, float vy, bool lands)
+    {
+        if(FlakeCount >= MaxFlakes)
+            return;
+
+        int sprite = _rng.Next(1, 5);
+
+        Flake f = default;
+        f.X = x;
+        f.Y = y;
+        f.Vx = vx;
+        f.Vy = vy;
+        f.Term = Rand(110f, 190f) * Scale;
+        f.Phase = Rand(0f, MathF.Tau);
+        f.Sway = Rand(0.3f, 0.8f);
+        f.Grace = 0.15f;
+        f.Sprite = (byte)sprite;
+        f.Alpha = (byte)Rand(190f, 255f);
+        f.Lands = lands;
+        Flakes[FlakeCount++] = f;
+    }
+
+    void Spawn(float dt)
+    {
+        for(int i = 0; i < _screens.Length; i++)
+        {
+            _spawnDebt[i] += SpawnPerSecond(_screens[i]) * dt;
+            while(_spawnDebt[i] >= 1f)
+            {
+                _spawnDebt[i] -= 1f;
+                AddFalling(_screens[i].Left + Rand() * _screens[i].Width, _screens[i].Top - 8f);
+            }
+        }
+    }
+
+    void MoveFlakes(float dt)
+    {
+        float t = (float)_time;
+        float ease = MathF.Min(1f, 2.5f * dt);
+
+        // Backwards, so a flake can be removed by dropping the last one into its slot.
+        for(int i = FlakeCount - 1; i >= 0; i--)
+        {
+            ref Flake f = ref Flakes[i];
+            float y0 = f.Y;
+
+            f.Vy += Gravity * Scale * dt;
+            if(f.Vy > f.Term)
+                f.Vy = f.Term;
+
+            float drift = (_wind + MathF.Sin(f.Phase + t * 1.3f) * 14f * Scale) * f.Sway;
+            f.Vx += (drift - f.Vx) * ease;
+
+            f.X += f.Vx * dt;
+            f.Y += f.Vy * dt;
+
+            bool remove = false;
+            if(f.Grace > 0f)
+                f.Grace -= dt;
+            else if(f.Vy > 0f && TryLand(ref f, y0))
+                remove = true;
+
+            if(f.Y > _height + 20 || f.X < -60 || f.X > _width + 60)
+                remove = true;
+
+            if(remove)
+                Flakes[i] = Flakes[--FlakeCount];
+        }
+    }
+
+    // True if the flake crossed the snow surface of a ledge this frame, in which case it joins the drift.
+    bool TryLand(ref Flake f, float y0)
+    {
+        int x = (int)f.X;
+        Ledge? best = null;
+        float bestSurface = float.MaxValue;
+
+        foreach(Ledge l in Ledges)
+        {
+            if(!l.IsFloor && !f.Lands)
+                continue;
+            if(x < l.Left || x >= l.Right)
+                continue;
+
+            int k = x - l.Left;
+            if(l.Covered[k])
+                continue;
+
+            float surface = l.Top - l.H[k];
+            if(y0 <= surface + 1f && f.Y >= surface && surface < bestSurface)
+            {
+                best = l;
+                bestSurface = surface;
+            }
+        }
+
+        if(best == null)
+            return false;
+
+        float radius = FlakeRadius(f.Sprite, Scale);
+        Deposit(best, x - best.Left, MathF.PI * radius * radius);
+
+        return true;
+    }
+
+    // ---------------------------------------------------------------- drifts
+
+    // Adds a landed flake to the drift as a small mound a few columns wide.
+    void Deposit(Ledge l, int k, float area)
+    {
+        int reach = Math.Max(3, (int)(5f * Scale));
+        float total = (reach + 1) * (reach + 1);   // sum of the weights below
+        float amount = area * DepositRate / total;
+
+        for(int d = -reach; d <= reach; d++)
+        {
+            int j = k + d;
+            if(j < 0 || j >= l.H.Length)
+                continue;
+
+            float h = l.H[j] + amount * (reach + 1 - Math.Abs(d));
+            l.H[j] = h > l.MaxH ? l.MaxH : h;
+        }
+
+        l.Active = 40;
+    }
+
+    // Lets steep drifts slump sideways, the way a real pile does, and lets snow slide off the ends of a window.
+    void Settle(Ledge l)
+    {
+        if(l.Active <= 0)
+            return;
+
+        l.Active--;
+
+        float[] h = l.H;
+        int n = h.Length;
+        bool moved = false;
+
+        for(int i = 0; i < n - 1; i++)
+        {
+            float d = h[i] - h[i + 1];
+            if(d > Slope)
+            {
+                float m = (d - Slope) * 0.3f;
+                h[i] -= m;
+                h[i + 1] += m;
+                moved = true;
+            }
+            else if(d < -Slope)
+            {
+                float m = (-d - Slope) * 0.3f;
+                h[i] += m;
+                h[i + 1] -= m;
+                moved = true;
+            }
+        }
+
+        // Blur away pixel-sized spikes so the surface looks like soft snow, not a saw blade.
+        float previous = n > 0 ? h[0] : 0f;
+        for(int i = 1; i < n - 1; i++)
+        {
+            float current = h[i];
+            h[i] = current + Smoothing * (previous + h[i + 1] - 2f * current);
+            previous = current;
+        }
+
+        if(!l.IsFloor && n > 0)
+        {
+            if(h[0] > Slope)
+            {
+                float m = (h[0] - Slope) * 0.3f;
+                h[0] -= m;
+                l.SpillLeft += m;
+                moved = true;
+            }
+
+            if(h[n - 1] > Slope)
+            {
+                float m = (h[n - 1] - Slope) * 0.3f;
+                h[n - 1] -= m;
+                l.SpillRight += m;
+                moved = true;
+            }
+
+            // Enough snow has slid off an end to be worth showing as a falling flake.
+            float flake = 9f * Scale * Scale;
+            if(l.SpillLeft >= flake)
+            {
+                l.SpillLeft -= flake;
+                if(!l.Covered[0])
+                    AddLoose(l.Left - 1, l.Top - 1, Rand(-25f, 0f) * Scale, 0f, false);
+            }
+
+            if(l.SpillRight >= flake)
+            {
+                l.SpillRight -= flake;
+                if(!l.Covered[n - 1])
+                    AddLoose(l.Right, l.Top - 1, Rand(0f, 25f) * Scale, 0f, false);
+            }
+        }
+
+        if(moved && l.Active < 10)
+            l.Active = 10;
+    }
+
+    // Turns everything visible on a ledge into falling flakes. Used for a shake, and when a window closes.
+    void Shed(Ledge l, float vx)
+    {
+        float mass = 0f;
+        for(int k = 0; k < l.H.Length; k++)
+        {
+            if(!l.Covered[k])
+                mass += l.H[k];
+        }
+
+        // Cap the number of flakes so a deep drift does not flood the screen.
+        float perFlake = MathF.Max(9f * Scale * Scale, mass / 500f);
+        float debt = Rand(0f, perFlake);
+
+        for(int k = 0; k < l.H.Length; k++)
+        {
+            float h = l.H[k];
+            l.H[k] = 0f;
+            if(h <= 0f || l.Covered[k])
+                continue;
+
+            debt += h;
+            while(debt >= perFlake)
+            {
+                debt -= perFlake;
+                AddLoose(l.Left + k, l.Top - Rand() * h, vx + Rand(-50f, 50f) * Scale, Rand(-50f, 20f) * Scale, false);
+            }
+        }
+
+        l.SpillLeft = 0f;
+        l.SpillRight = 0f;
+    }
+
+    // ---------------------------------------------------------------- windows
+
+    void SyncLedges(List<TrackedWindow> windows, Point origin, float dt)
+    {
+        foreach(Ledge l in Ledges)
+            l.Seen = l.IsFloor;
+
+        // Windows 11 rounds window corners, so the drift stops a little short of each end.
+        int inset = (int)(7f * Scale);
+        float maxH = WindowMaxSnow * Scale;
+
+        for(int z = 0; z < windows.Count; z++)
+        {
+            TrackedWindow w = windows[z];
+            if(!w.LedgeCandidate)
+                continue;
+
+            int left = w.Rect.Left - origin.X + inset;
+            int right = w.Rect.Right - origin.X - inset;
+            int top = w.Rect.Top - origin.Y;
+            if(right - left < 40 || !HasHeadroom((left + right) / 2, top))
+                continue;
+
+            if(!_byWindow.TryGetValue(w.Hwnd, out Ledge? l))
+            {
+                l = new Ledge();
+                l.Hwnd = w.Hwnd;
+                l.MaxH = maxH;
+                l.Left = left;
+                l.Right = right;
+                l.Top = top;
+                l.H = new float[right - left];
+                l.Covered = new bool[right - left];
+                _byWindow[w.Hwnd] = l;
+                Ledges.Add(l);
+            }
+            else
+            {
+                int dx = left - l.Left;
+                int dy = top - l.Top;
+
+                if(right - left != l.Width)
+                {
+                    // The window was resized: keep the snow that still fits.
+                    float[] h = new float[right - left];
+                    Array.Copy(l.H, h, Math.Min(h.Length, l.H.Length));
+                    l.H = h;
+                    l.Covered = new bool[h.Length];
+                    l.Active = 40;
+                }
+
+                // The drift simply rides along with the window, unless the movement adds up to a shake.
+                float swing = 10f * Scale;
+                bool shaken = l.ShakeX.Update(dx, _time, swing);
+                shaken |= l.ShakeY.Update(dy, _time, swing);
+                if(shaken)
+                    Shed(l, dt > 0f ? Math.Clamp(dx / dt * 0.25f, -400f * Scale, 400f * Scale) : 0f);
+
+                l.Left = left;
+                l.Right = right;
+                l.Top = top;
+            }
+
+            l.Seen = true;
+
+            // Mark the columns hidden behind any window that is in front of this one.
+            Array.Clear(l.Covered);
+            for(int j = 0; j < z; j++)
+            {
+                RECT r = windows[j].Rect;
+                int rTop = r.Top - origin.Y;
+                int rBottom = r.Bottom - origin.Y;
+                if(rTop >= top || rBottom <= top - maxH)
+                    continue;
+
+                int from = Math.Max(left, r.Left - origin.X) - left;
+                int to = Math.Min(right, r.Right - origin.X) - left;
+                for(int k = from; k < to; k++)
+                    l.Covered[k] = true;
+            }
+        }
+
+        // Windows that closed, minimised or maximised drop their snow.
+        _gone.Clear();
+        foreach(Ledge l in Ledges)
+        {
+            if(!l.Seen)
+                _gone.Add(l);
+        }
+
+        foreach(Ledge l in _gone)
+        {
+            Shed(l, 0f);
+            Ledges.Remove(l);
+            _byWindow.Remove(l.Hwnd);
+        }
+    }
+
+    // A window pushed against the top of its monitor has no room above it for snow.
+    bool HasHeadroom(int x, int top)
+    {
+        foreach(Rectangle s in _screens)
+        {
+            if(x >= s.Left && x < s.Right && top > s.Top && top <= s.Bottom)
+                return top - s.Top >= (int)(8f * Scale);
+        }
+
+        return false;
+    }
+
+    // ---------------------------------------------------------------- cursor
+
+    // Cuts a cursor-sized hole through any drift the cursor moves through.
+    void Plough(int x, int y, float dt)
+    {
+        if(!_hasCursor)
+        {
+            _cursorX = x;
+            _cursorY = y;
+            _hasCursor = true;
+            return;
+        }
+
+        float dx = x - _cursorX;
+        float dy = y - _cursorY;
+        float distance = MathF.Sqrt(dx * dx + dy * dy);
+
+        // A cursor sitting still does nothing, so snow can settle around it.
+        if(distance < 0.5f || dt <= 0f)
+            return;
+
+        float radius = CursorRadius * Scale;
+        float limit = 1500f * Scale;
+        float vx = Math.Clamp(dx / dt, -limit, limit);
+        float vy = Math.Clamp(dy / dt, -limit, limit);
+
+        // A fast cursor can jump a long way in one frame, so carve along the whole path it took.
+        int steps = Math.Clamp((int)(distance / radius) + 1, 1, 24);
+        for(int s = 1; s <= steps; s++)
+        {
+            float px = _cursorX + dx * s / steps;
+            float py = _cursorY + dy * s / steps;
+            foreach(Ledge l in Ledges)
+                Carve(l, px, py, radius, vx, vy);
+        }
+
+        _cursorX = x;
+        _cursorY = y;
+    }
+
+    void Carve(Ledge l, float cx, float cy, float radius, float vx, float vy)
+    {
+        // Snow sits above the edge, so the cursor has to be above the edge to touch it.
+        if(cy > l.Top + 1 || cy < l.Top - l.MaxH - radius)
+            return;
+
+        int from = Math.Max(l.Left, (int)(cx - radius));
+        int to = Math.Min(l.Right - 1, (int)(cx + radius));
+        float removed = 0f;
+
+        for(int x = from; x <= to; x++)
+        {
+            int k = x - l.Left;
+            float h = l.H[k];
+            if(h <= 0f || l.Covered[k])
+                continue;
+
+            float off = x - cx;
+            float half = MathF.Sqrt(MathF.Max(0f, radius * radius - off * off));
+
+            // Everything from the bottom of the cursor's circle upward comes away.
+            float keep = Math.Clamp(l.Top - (cy + half), 0f, h);
+            if(keep < h)
+            {
+                removed += h - keep;
+                l.H[k] = keep;
+            }
+        }
+
+        if(removed <= 0f)
+            return;
+
+        l.Active = 40;
+
+        // Snow knocked off a window falls away in front of it. On the floor it lands again nearby,
+        // so it ends up pushed aside.
+        int count = Math.Min(12, (int)(removed / (9f * Scale * Scale)) + 1);
+        for(int i = 0; i < count; i++)
+        {
+            AddLoose(
+                cx + Rand(-radius, radius),
+                cy - Rand(0f, radius),
+                vx * 0.3f + Rand(-60f, 60f) * Scale,
+                MathF.Min(0f, vy * 0.2f) - Rand(30f, 140f) * Scale,
+                false);
+        }
+    }
+}

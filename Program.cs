@@ -1,0 +1,214 @@
+using System.Diagnostics;
+using System.Drawing.Drawing2D;
+
+namespace SnowDrift;
+
+internal static class Program
+{
+    [STAThread]
+    static void Main()
+    {
+        // Only one copy at a time.
+        using Mutex mutex = new Mutex(true, "SnowDrift.SingleInstance", out bool first);
+        if(!first)
+            return;
+
+        // Work in real screen pixels on every monitor, whatever its scaling is set to.
+        Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
+        Application.EnableVisualStyles();
+        Application.SetCompatibleTextRenderingDefault(false);
+        Application.Run(new SnowApp());
+    }
+}
+
+// Ties the pieces together: the overlay window, the window tracker, the snow simulation and the tray icon.
+internal sealed class SnowApp : ApplicationContext
+{
+    readonly Overlay _overlay = new();
+    readonly WindowTracker _tracker = new();
+    readonly Simulation _sim = new();
+    readonly NotifyIcon _tray = new();
+    readonly System.Windows.Forms.Timer _timer = new();
+    readonly Stopwatch _clock = Stopwatch.StartNew();
+    readonly List<Rectangle> _fullScreen = new();
+    readonly ToolStripMenuItem[] _intensityItems = new ToolStripMenuItem[3];
+
+    Rectangle[] _bounds = Array.Empty<Rectangle>();
+    Point _origin;
+    double _last;
+    int _frame;
+    int _layout;
+
+    public SnowApp()
+    {
+        _overlay.Show();
+        Configure();
+        BuildTray();
+
+        _timer.Interval = 15;
+        _timer.Tick += OnTick;
+        _timer.Start();
+    }
+
+    // Reads the monitor layout and sizes everything to it. Runs at start-up and again if the layout changes.
+    void Configure()
+    {
+        Screen[] screens = Screen.AllScreens;
+        Rectangle area = screens[0].Bounds;
+        foreach(Screen s in screens)
+            area = Rectangle.Union(area, s.Bounds);
+
+        _origin = area.Location;
+        _bounds = new Rectangle[screens.Length];
+        Rectangle[] local = new Rectangle[screens.Length];
+        Rectangle[] work = new Rectangle[screens.Length];
+        for(int i = 0; i < screens.Length; i++)
+        {
+            _bounds[i] = screens[i].Bounds;
+            local[i] = screens[i].Bounds;
+            local[i].Offset(-_origin.X, -_origin.Y);
+            work[i] = screens[i].WorkingArea;
+            work[i].Offset(-_origin.X, -_origin.Y);
+        }
+
+        float scale = _overlay.DeviceDpi / 96f;
+        _overlay.SetArea(area);
+        _overlay.BuildArt(scale);
+        _sim.Configure(local, work, area.Width, area.Height, scale);
+        _layout = LayoutSignature();
+    }
+
+    static int LayoutSignature()
+    {
+        HashCode hash = new HashCode();
+        foreach(Screen s in Screen.AllScreens)
+        {
+            hash.Add(s.Bounds);
+            hash.Add(s.WorkingArea);
+        }
+
+        return hash.ToHashCode();
+    }
+
+    void OnTick(object? sender, EventArgs e)
+    {
+        double now = _clock.Elapsed.TotalSeconds;
+        float dt = (float)Math.Min(now - _last, 0.05);
+        _last = now;
+        _frame++;
+
+        // About once a second, check whether a monitor was added, removed or the taskbar moved.
+        if(_frame % 60 == 0 && LayoutSignature() != _layout)
+            Configure();
+        if(_frame % 120 == 0)
+            _overlay.KeepOnTop();
+
+        _tracker.Refresh(_overlay.Handle, _sim.Scale);
+
+        // Monitors showing a full-screen app get no snow drawn on them.
+        _tracker.FindFullScreen(_bounds, _fullScreen);
+        for(int i = 0; i < _fullScreen.Count; i++)
+        {
+            Rectangle r = _fullScreen[i];
+            r.Offset(-_origin.X, -_origin.Y);
+            _fullScreen[i] = r;
+        }
+
+        Native.GetCursorPos(out POINT cursor);
+        _sim.Step(dt, _tracker.Windows, _origin, new Point(cursor.X - _origin.X, cursor.Y - _origin.Y));
+        _overlay.Render(_sim, _fullScreen);
+    }
+
+    // ---------------------------------------------------------------- tray icon
+
+    void BuildTray()
+    {
+        ContextMenuStrip menu = new ContextMenuStrip();
+
+        ToolStripMenuItem pause = new ToolStripMenuItem("Pause snow");
+        pause.CheckOnClick = true;
+        pause.CheckedChanged += (s, e) => SetPaused(pause.Checked);
+        menu.Items.Add(pause);
+        menu.Items.Add(new ToolStripSeparator());
+
+        string[] names = { "Light snow", "Medium snow", "Heavy snow" };
+        for(int i = 0; i < 3; i++)
+        {
+            Intensity level = (Intensity)i;
+            ToolStripMenuItem item = new ToolStripMenuItem(names[i]);
+            item.Checked = _sim.Intensity == level;
+            item.Click += (s, e) => SetIntensity(level);
+            _intensityItems[i] = item;
+            menu.Items.Add(item);
+        }
+
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add("Clear settled snow", null, (s, e) => _sim.ClearSnow());
+        menu.Items.Add("Exit", null, (s, e) => Quit());
+
+        _tray.Icon = MakeIcon();
+        _tray.Text = "SnowDrift";
+        _tray.ContextMenuStrip = menu;
+        _tray.Visible = true;
+    }
+
+    void SetPaused(bool paused)
+    {
+        if(paused)
+        {
+            _timer.Stop();
+            _overlay.Blank();
+        }
+        else
+        {
+            _last = _clock.Elapsed.TotalSeconds;
+            _timer.Start();
+        }
+    }
+
+    void SetIntensity(Intensity level)
+    {
+        _sim.Intensity = level;
+        for(int i = 0; i < 3; i++)
+            _intensityItems[i].Checked = (Intensity)i == level;
+    }
+
+    void Quit()
+    {
+        _timer.Stop();
+        _tray.Visible = false;
+        _tray.Dispose();
+        _overlay.Close();
+        ExitThread();
+    }
+
+    // Draws a small snowflake for the tray, so the project needs no separate icon file.
+    static Icon MakeIcon()
+    {
+        using Bitmap bitmap = new Bitmap(32, 32);
+        using(Graphics g = Graphics.FromImage(bitmap))
+        {
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.Clear(Color.Transparent);
+            using SolidBrush back = new SolidBrush(Color.FromArgb(40, 96, 170));
+            g.FillEllipse(back, 1, 1, 30, 30);
+            using Pen pen = new Pen(Color.White, 3f);
+            pen.StartCap = LineCap.Round;
+            pen.EndCap = LineCap.Round;
+            for(int i = 0; i < 3; i++)
+            {
+                double angle = Math.PI / 3 * i + Math.PI / 6;
+                float dx = (float)Math.Cos(angle) * 10f;
+                float dy = (float)Math.Sin(angle) * 10f;
+                g.DrawLine(pen, 16f - dx, 16f - dy, 16f + dx, 16f + dy);
+            }
+        }
+
+        IntPtr handle = bitmap.GetHicon();
+        using Icon temporary = Icon.FromHandle(handle);
+        Icon icon = (Icon)temporary.Clone();
+        Native.DestroyIcon(handle);
+
+        return icon;
+    }
+}

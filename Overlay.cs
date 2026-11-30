@@ -1,0 +1,320 @@
+namespace SnowDrift;
+
+// One transparent, click-through window stretched over every monitor. All the snow is drawn into a
+// block of pixels in memory, which is then handed to Windows to show with per-pixel transparency.
+internal sealed unsafe class Overlay : Form
+{
+    sealed class Sprite
+    {
+        public int Size;
+        public byte[] Alpha = Array.Empty<byte>();
+    }
+
+    IntPtr _memDc, _bitmap, _oldBitmap;
+    uint* _px;
+    int _w, _h;
+    Point _origin;
+    readonly Sprite[] _sprites = new Sprite[Simulation.SpriteCount];
+    uint[] _shade = new uint[1];
+    readonly List<Rectangle> _dirty = new();
+
+    public Overlay()
+    {
+        FormBorderStyle = FormBorderStyle.None;
+        ShowInTaskbar = false;
+        StartPosition = FormStartPosition.Manual;
+        AutoScaleMode = AutoScaleMode.None;
+        TopMost = true;
+        Text = "SnowDrift";
+    }
+
+    protected override CreateParams CreateParams
+    {
+        get
+        {
+            CreateParams cp = base.CreateParams;
+
+            // Layered = per-pixel transparency. Transparent = clicks pass through.
+            // Tool window + no-activate = no taskbar button and it never takes focus.
+            cp.ExStyle |= Native.WS_EX_LAYERED | Native.WS_EX_TRANSPARENT | Native.WS_EX_TOPMOST | Native.WS_EX_TOOLWINDOW | Native.WS_EX_NOACTIVATE;
+
+            return cp;
+        }
+    }
+
+    protected override bool ShowWithoutActivation => true;
+
+    protected override void OnPaintBackground(PaintEventArgs e)
+    {
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+    }
+
+    protected override void WndProc(ref Message m)
+    {
+        // Ignore Windows' request to rescale the window when it touches a monitor with different scaling.
+        // The app sizes the window itself.
+        if(m.Msg == Native.WM_DPICHANGED)
+            return;
+
+        base.WndProc(ref m);
+    }
+
+    // Sizes the window and its pixel buffer to cover the given area (all monitors together).
+    public void SetArea(Rectangle area)
+    {
+        FreeBuffer();
+
+        _origin = area.Location;
+        _w = area.Width;
+        _h = area.Height;
+
+        BITMAPINFOHEADER header = default;
+        header.biSize = sizeof(BITMAPINFOHEADER);
+        header.biWidth = _w;
+        header.biHeight = -_h;   // negative = first row is the top of the screen
+        header.biPlanes = 1;
+        header.biBitCount = 32;
+
+        IntPtr screenDc = Native.GetDC(IntPtr.Zero);
+        _memDc = Native.CreateCompatibleDC(screenDc);
+        _bitmap = Native.CreateDIBSection(screenDc, ref header, 0, out IntPtr bits, IntPtr.Zero, 0);
+        Native.ReleaseDC(IntPtr.Zero, screenDc);
+
+        if(_bitmap == IntPtr.Zero || bits == IntPtr.Zero)
+            throw new InvalidOperationException("Could not create the drawing surface for the snow overlay.");
+
+        _oldBitmap = Native.SelectObject(_memDc, _bitmap);
+        _px = (uint*)bits;
+        _dirty.Clear();
+
+        Bounds = area;
+        Present();
+    }
+
+    // Pre-draws each size of snowflake once, as a soft-edged dot, plus the shading used for drifts.
+    public void BuildArt(float scale)
+    {
+        for(int i = 0; i < _sprites.Length; i++)
+        {
+            float radius = Simulation.FlakeRadius(i, scale);
+            int size = (int)MathF.Ceiling(radius) * 2 + 3;
+            float centre = (size - 1) / 2f;
+
+            Sprite s = new Sprite();
+            s.Size = size;
+            s.Alpha = new byte[size * size];
+            for(int y = 0; y < size; y++)
+            {
+                for(int x = 0; x < size; x++)
+                {
+                    float d = MathF.Sqrt((x - centre) * (x - centre) + (y - centre) * (y - centre));
+                    float edge = Math.Clamp(radius + 0.5f - d, 0f, 1f);
+                    float soft = 1f - 0.3f * Math.Clamp(d / radius, 0f, 1f);
+                    s.Alpha[y * size + x] = (byte)(edge * soft * 255f);
+                }
+            }
+
+            _sprites[i] = s;
+        }
+
+        // Drifts are white at the surface and very slightly blue-grey deeper down, which gives them some body.
+        int depth = Math.Max(8, (int)(60f * scale));
+        _shade = new uint[depth];
+        for(int i = 0; i < depth; i++)
+        {
+            float t = i / (float)(depth - 1);
+            uint r = (uint)(255f - 34f * t);
+            uint g = (uint)(255f - 22f * t);
+            uint b = (uint)(255f - 6f * t);
+            _shade[i] = 0xFF000000u | (r << 16) | (g << 8) | b;
+        }
+    }
+
+    public void Render(Simulation sim, List<Rectangle> hidden)
+    {
+        if(_px == null)
+            return;
+
+        // Wipe only what was drawn last frame. Clearing every pixel of a 4K screen each frame would be wasteful.
+        foreach(Rectangle r in _dirty)
+            ClearRect(r);
+        _dirty.Clear();
+
+        foreach(Ledge l in sim.Ledges)
+        {
+            if(!IsHidden(hidden, (l.Left + l.Right) / 2, l.Top - 1))
+                DrawLedge(l);
+        }
+
+        for(int i = 0; i < sim.FlakeCount; i++)
+        {
+            ref Flake f = ref sim.Flakes[i];
+            if(hidden.Count > 0 && IsHidden(hidden, (int)f.X, (int)f.Y))
+                continue;
+
+            DrawFlake(ref f);
+        }
+
+        Present();
+    }
+
+    // Empties the overlay completely. Used when the snow is paused.
+    public void Blank()
+    {
+        if(_px == null)
+            return;
+
+        new Span<uint>(_px, _w * _h).Clear();
+        _dirty.Clear();
+        Present();
+    }
+
+    // Other always-on-top windows can end up above this one, so it re-asserts itself now and then.
+    public void KeepOnTop()
+    {
+        Native.SetWindowPos(Handle, Native.HWND_TOPMOST, 0, 0, 0, 0, Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE);
+    }
+
+    static bool IsHidden(List<Rectangle> hidden, int x, int y)
+    {
+        foreach(Rectangle r in hidden)
+        {
+            if(r.Contains(x, y))
+                return true;
+        }
+
+        return false;
+    }
+
+    void ClearRect(Rectangle r)
+    {
+        int x0 = Math.Max(0, r.Left);
+        int y0 = Math.Max(0, r.Top);
+        int x1 = Math.Min(_w, r.Right);
+        int y1 = Math.Min(_h, r.Bottom);
+        if(x1 <= x0)
+            return;
+
+        for(int y = y0; y < y1; y++)
+            new Span<uint>(_px + (nint)y * _w + x0, x1 - x0).Clear();
+    }
+
+    void DrawLedge(Ledge l)
+    {
+        int tallest = (int)l.MaxH + 2;
+        _dirty.Add(new Rectangle(l.Left, l.Top - tallest, l.Width, tallest));
+
+        float[] heights = l.H;
+        bool[] covered = l.Covered;
+        int last = _shade.Length - 1;
+
+        for(int k = 0; k < heights.Length; k++)
+        {
+            float h = heights[k];
+            if(h < 0.04f || covered[k])
+                continue;
+
+            int x = l.Left + k;
+            if((uint)x >= (uint)_w)
+                continue;
+
+            int full = (int)h;
+            int yTop = l.Top - full;
+            for(int y = Math.Max(0, yTop); y < l.Top && y < _h; y++)
+                _px[(nint)y * _w + x] = _shade[Math.Min(y - yTop, last)];
+
+            // The top pixel is drawn partly see-through to match the fractional height, which keeps
+            // the surface of the drift smooth instead of stepped.
+            int yEdge = yTop - 1;
+            uint a = (uint)((h - full) * 255f);
+            if(a > 4 && (uint)yEdge < (uint)_h)
+                _px[(nint)yEdge * _w + x] = (a << 24) | (a << 16) | (a << 8) | a;
+        }
+    }
+
+    void DrawFlake(ref Flake f)
+    {
+        Sprite s = _sprites[f.Sprite];
+        int size = s.Size;
+        int x0 = (int)MathF.Round(f.X) - size / 2;
+        int y0 = (int)MathF.Round(f.Y) - size / 2;
+        if(x0 < 0 || y0 < 0 || x0 + size > _w || y0 + size > _h)
+            return;
+
+        _dirty.Add(new Rectangle(x0, y0, size, size));
+
+        byte[] alpha = s.Alpha;
+        uint strength = f.Alpha;
+
+        for(int y = 0; y < size; y++)
+        {
+            uint* row = _px + (nint)(y0 + y) * _w + x0;
+            for(int x = 0; x < size; x++)
+            {
+                uint a = alpha[y * size + x] * strength / 255u;
+                if(a == 0)
+                    continue;
+
+                // White, blended over whatever is already there. The colour values are stored already
+                // multiplied by their transparency, which is the form Windows expects.
+                uint d = row[x];
+                uint inv = 255u - a;
+                uint da = a + (d >> 24) * inv / 255u;
+                uint dr = a + ((d >> 16) & 0xFF) * inv / 255u;
+                uint dg = a + ((d >> 8) & 0xFF) * inv / 255u;
+                uint db = a + (d & 0xFF) * inv / 255u;
+                row[x] = (da << 24) | (dr << 16) | (dg << 8) | db;
+            }
+        }
+    }
+
+    void Present()
+    {
+        if(_px == null || !IsHandleCreated)
+            return;
+
+        POINT destination;
+        destination.X = _origin.X;
+        destination.Y = _origin.Y;
+        SIZE size;
+        size.Cx = _w;
+        size.Cy = _h;
+        POINT source = default;
+        BLENDFUNCTION blend;
+        blend.BlendOp = Native.AC_SRC_OVER;
+        blend.BlendFlags = 0;
+        blend.SourceConstantAlpha = 255;
+        blend.AlphaFormat = Native.AC_SRC_ALPHA;
+
+        IntPtr screenDc = Native.GetDC(IntPtr.Zero);
+        Native.UpdateLayeredWindow(Handle, screenDc, ref destination, ref size, _memDc, ref source, 0, ref blend, Native.ULW_ALPHA);
+        Native.ReleaseDC(IntPtr.Zero, screenDc);
+    }
+
+    void FreeBuffer()
+    {
+        if(_memDc != IntPtr.Zero)
+        {
+            Native.SelectObject(_memDc, _oldBitmap);
+            Native.DeleteDC(_memDc);
+            _memDc = IntPtr.Zero;
+        }
+
+        if(_bitmap != IntPtr.Zero)
+        {
+            Native.DeleteObject(_bitmap);
+            _bitmap = IntPtr.Zero;
+        }
+
+        _px = null;
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        FreeBuffer();
+        base.Dispose(disposing);
+    }
+}
