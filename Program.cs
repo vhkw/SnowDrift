@@ -7,10 +7,20 @@ namespace SnowDrift;
 internal static class Program
 {
     [STAThread]
-    static void Main()
+    static void Main(string[] args)
     {
-        // Only one copy at a time.
-        using Mutex mutex = new Mutex(true, "SnowDrift.SingleInstance", out bool first);
+        // Only one copy at a time. A copy started by an update waits for the old one to finish closing.
+        using Mutex mutex = new Mutex(false, "SnowDrift.SingleInstance");
+        bool first;
+        try
+        {
+            first = mutex.WaitOne(args.Contains("--updated") ? 15000 : 0);
+        }
+        catch(AbandonedMutexException)
+        {
+            first = true;
+        }
+
         if(!first)
             return;
 
@@ -19,6 +29,7 @@ internal static class Program
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
         Application.Run(new SnowApp());
+        mutex.ReleaseMutex();
     }
 }
 
@@ -33,12 +44,16 @@ internal sealed class SnowApp : ApplicationContext
     readonly Stopwatch _clock = Stopwatch.StartNew();
     readonly List<Rectangle> _fullScreen = new();
     readonly ToolStripMenuItem[] _intensityItems = new ToolStripMenuItem[3];
+    readonly ToolStripMenuItem _updateItem = new("Check for updates");
+    readonly System.Windows.Forms.Timer _updateTimer = new();
 
     Rectangle[] _bounds = Array.Empty<Rectangle>();
     Point _origin;
     double _last;
     int _frame;
     int _layout;
+    Version? _available;
+    bool _updateBusy;
 
     public SnowApp()
     {
@@ -49,6 +64,11 @@ internal sealed class SnowApp : ApplicationContext
         _timer.Interval = 15;
         _timer.Tick += OnTick;
         _timer.Start();
+
+        // Look for a newer release shortly after start-up, then once a day.
+        _updateTimer.Interval = 8000;
+        _updateTimer.Tick += OnUpdateTimer;
+        _updateTimer.Start();
     }
 
     // Reads the monitor layout and sizes everything to it. Runs at start-up and again if the layout changes.
@@ -157,6 +177,10 @@ internal sealed class SnowApp : ApplicationContext
         autoStart.CheckedChanged += (s, e) => SetStartWithWindows(autoStart.Checked);
         menu.Items.Add(autoStart);
 
+        // One item does both jobs: it checks for updates, and turns into "Install update" when one is found.
+        _updateItem.Click += OnUpdateClick;
+        menu.Items.Add(_updateItem);
+
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Exit", null, (s, e) => Quit());
 
@@ -189,6 +213,91 @@ internal sealed class SnowApp : ApplicationContext
             key.DeleteValue("SnowDrift", false);
     }
 
+    // ---------------------------------------------------------------- updates
+
+    void OnUpdateTimer(object? sender, EventArgs e)
+    {
+        _updateTimer.Interval = 24 * 60 * 60 * 1000;
+        Updater.RemoveOldCopy();
+        CheckForUpdate(false);
+    }
+
+    void OnUpdateClick(object? sender, EventArgs e)
+    {
+        if(_available != null)
+            InstallUpdate();
+        else
+            CheckForUpdate(true);
+    }
+
+    // "asked" is true when the person chose Check for updates, so they always get an answer.
+    // The automatic daily check stays silent unless it finds something new.
+    async void CheckForUpdate(bool asked)
+    {
+        if(_updateBusy)
+            return;
+
+        _updateBusy = true;
+        Version? latest = null;
+        try
+        {
+            latest = await Updater.GetLatestAsync();
+        }
+        catch(Exception)
+        {
+        }
+
+        _updateBusy = false;
+
+        if(latest != null && latest > Updater.Current)
+        {
+            bool news = latest != _available;
+            _available = latest;
+            _updateItem.Text = "Install update " + latest;
+            if(news || asked)
+                Notify("Version " + latest + " is available. Right-click the snowflake and choose Install update.");
+        }
+        else if(asked)
+            Notify(latest == null ? "Could not check for updates. Check the internet connection and try again." : "SnowDrift is up to date.");
+    }
+
+    async void InstallUpdate()
+    {
+        if(_updateBusy || _available == null)
+            return;
+
+        _updateBusy = true;
+        _updateItem.Enabled = false;
+        _updateItem.Text = "Downloading update...";
+
+        string? problem;
+        try
+        {
+            problem = await Updater.InstallAsync(_available);
+        }
+        catch(Exception ex)
+        {
+            problem = "The update failed: " + ex.Message;
+        }
+
+        // No problem means the new version is already starting, so this copy steps aside.
+        if(problem == null)
+        {
+            Quit();
+            return;
+        }
+
+        _updateBusy = false;
+        _updateItem.Enabled = true;
+        _updateItem.Text = "Install update " + _available;
+        Notify(problem);
+    }
+
+    void Notify(string message)
+    {
+        _tray.ShowBalloonTip(5000, "SnowDrift", message, ToolTipIcon.Info);
+    }
+
     void SetPaused(bool paused)
     {
         if(paused)
@@ -213,6 +322,7 @@ internal sealed class SnowApp : ApplicationContext
     void Quit()
     {
         _timer.Stop();
+        _updateTimer.Stop();
         _tray.Visible = false;
         _tray.Dispose();
         _overlay.Close();
