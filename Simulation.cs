@@ -103,7 +103,6 @@ internal sealed class Simulation
     const float CursorRadius = 9f;      // size of the hole the cursor cuts
     const float Gravity = 520f;
     const float NeverLands = 1000f;     // a "grace" time so long that the flake leaves the screen before it could land
-    const float PlowTrigger = 0.4f;     // the plow comes out when the floor drift averages this share of its maximum
     const float PlowSpeed = 150f;       // pixels per second at 100% scaling
     const float PlowMound = 24f;        // height of the heap pushed along in front of the blade
     const float PlowReach = 70f;        // how far ahead of the blade that heap stretches
@@ -114,6 +113,13 @@ internal sealed class Simulation
     public readonly List<Ledge> Ledges = new();
     public Intensity Intensity = Intensity.Medium;
     public float Scale = 1f;
+
+    // Chosen in the settings window.
+    public float WindStrength = 1f;     // multiplies the wind (1 = normal)
+    public bool SnowOnWindows = true;   // false = snow only settles along the bottom of the screen
+    public float DepthScale = 1f;       // multiplies how deep drifts may get (1 = normal)
+    public bool AutoPlow = true;        // false = the plow only comes when sent from the menu
+    public float PlowAt = 0.4f;         // the plow comes out when the floor drift averages this share of its maximum
 
     readonly Dictionary<IntPtr, Ledge> _byWindow = new();
     readonly List<Ledge> _gone = new();
@@ -153,7 +159,7 @@ internal sealed class Simulation
             floor.Left = screens[i].Left;
             floor.Right = screens[i].Right;
             floor.Top = workAreas[i].Bottom;
-            floor.MaxH = FloorMaxSnow * scale;
+            floor.MaxH = FloorMaxSnow * scale * DepthScale;
             floor.H = new float[floor.Width];
             floor.Covered = new bool[floor.Width];
             Ledges.Add(floor);
@@ -175,6 +181,21 @@ internal sealed class Simulation
             Shed(l, 0f, NeverLands);
     }
 
+    // Changes how deep drifts may get. Snow already above the new limit is trimmed to it.
+    public void SetDepthScale(float depthScale)
+    {
+        DepthScale = depthScale;
+        foreach(Ledge l in Ledges)
+        {
+            l.MaxH = (l.IsFloor ? FloorMaxSnow : WindowMaxSnow) * Scale * depthScale;
+            for(int k = 0; k < l.H.Length; k++)
+            {
+                if(l.H[k] > l.MaxH)
+                    l.H[k] = l.MaxH;
+            }
+        }
+    }
+
     // Sends a snowplow across the bottom of every monitor straight away.
     public void SendPlows()
     {
@@ -188,7 +209,7 @@ internal sealed class Simulation
     public void Step(float dt, List<TrackedWindow> windows, Point origin, Point cursor)
     {
         _time += dt;
-        _wind = (MathF.Sin((float)_time * 0.11f) * 16f + MathF.Sin((float)_time * 0.37f + 1.7f) * 8f) * Scale;
+        _wind = (MathF.Sin((float)_time * 0.11f) * 16f + MathF.Sin((float)_time * 0.37f + 1.7f) * 8f) * Scale * WindStrength;
 
         SyncLedges(windows, origin, dt);
         Plough(cursor.X, cursor.Y, dt);
@@ -511,12 +532,15 @@ internal sealed class Simulation
     {
         if(!l.PlowActive)
         {
+            if(!AutoPlow)
+                return;
+
             // Time to plow once the drift along the bottom of this monitor is deep enough on average.
             float total = 0f;
             foreach(float h in l.H)
                 total += h;
 
-            if(total / l.Width >= PlowTrigger * l.MaxH)
+            if(total / l.Width >= PlowAt * l.MaxH)
                 StartPlow(l);
 
             return;
@@ -633,12 +657,12 @@ internal sealed class Simulation
 
         // Windows 11 rounds window corners, so the drift stops a little short of each end.
         int inset = (int)(7f * Scale);
-        float maxH = WindowMaxSnow * Scale;
+        float maxH = WindowMaxSnow * Scale * DepthScale;
 
         for(int z = 0; z < windows.Count; z++)
         {
             TrackedWindow w = windows[z];
-            if(!w.LedgeCandidate)
+            if(!w.LedgeCandidate || !SnowOnWindows)
                 continue;
 
             int left = w.Rect.Left - origin.X + inset;

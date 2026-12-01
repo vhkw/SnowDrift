@@ -47,6 +47,10 @@ internal sealed class SnowApp : ApplicationContext
     readonly List<Rectangle> _fullScreen = new();
     readonly ToolStripMenuItem[] _intensityItems = new ToolStripMenuItem[3];
     readonly ToolStripMenuItem _updateItem = new("Check for updates");
+    readonly ToolStripMenuItem _autoStartItem = new("Start with Windows");
+    readonly Settings _settings = Settings.Load();
+    SettingsForm? _settingsForm;
+    Icon? _icon;
     readonly System.Windows.Forms.Timer _updateTimer = new();
 
     Rectangle[] _bounds = Array.Empty<Rectangle>();
@@ -60,6 +64,7 @@ internal sealed class SnowApp : ApplicationContext
     public SnowApp()
     {
         _overlay.Show();
+        ApplySettings();
         Configure();
         BuildTray();
 
@@ -128,8 +133,10 @@ internal sealed class SnowApp : ApplicationContext
 
         _tracker.Refresh(_overlay.Handle, _sim.Scale);
 
-        // Monitors showing a full-screen app get no snow drawn on them.
+        // Monitors showing a full-screen app get no snow drawn on them, unless that is switched off in settings.
         _tracker.FindFullScreen(_bounds, _fullScreen);
+        if(!_settings.HideOnFullScreen)
+            _fullScreen.Clear();
         for(int i = 0; i < _fullScreen.Count; i++)
         {
             Rectangle r = _fullScreen[i];
@@ -181,11 +188,11 @@ internal sealed class SnowApp : ApplicationContext
         if(startup)
             SetStartWithWindows(true);
 
-        ToolStripMenuItem autoStart = new ToolStripMenuItem("Start with Windows");
-        autoStart.Checked = startup;
-        autoStart.CheckOnClick = true;
-        autoStart.CheckedChanged += (s, e) => SetStartWithWindows(autoStart.Checked);
-        menu.Items.Add(autoStart);
+        _autoStartItem.Checked = startup;
+        _autoStartItem.CheckOnClick = true;
+        _autoStartItem.CheckedChanged += OnAutoStartChanged;
+        menu.Items.Add(_autoStartItem);
+        menu.Items.Add("Settings...", null, (s, e) => ShowSettings());
 
         // One item does both jobs: it checks for updates, and turns into "Install update" when one is found.
         _updateItem.Click += OnUpdateClick;
@@ -194,7 +201,8 @@ internal sealed class SnowApp : ApplicationContext
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Exit", null, (s, e) => Quit());
 
-        _tray.Icon = MakeIcon();
+        _icon = MakeIcon();
+        _tray.Icon = _icon;
         _tray.Text = title;
         _tray.ContextMenuStrip = menu;
         _tray.MouseClick += OnTrayClick;
@@ -237,14 +245,14 @@ internal sealed class SnowApp : ApplicationContext
     // It needs no administrator rights and affects only the person who switched it on.
     const string StartupKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
 
-    static bool StartsWithWindows()
+    internal static bool StartsWithWindows()
     {
         using RegistryKey? key = Registry.CurrentUser.OpenSubKey(StartupKey);
 
         return key?.GetValue("SnowDrift") != null;
     }
 
-    static void SetStartWithWindows(bool enabled)
+    internal static void SetStartWithWindows(bool enabled)
     {
         using RegistryKey key = Registry.CurrentUser.CreateSubKey(StartupKey);
         if(enabled)
@@ -253,13 +261,59 @@ internal sealed class SnowApp : ApplicationContext
             key.DeleteValue("SnowDrift", false);
     }
 
+    void OnAutoStartChanged(object? sender, EventArgs e)
+    {
+        if(_autoStartItem.Checked != StartsWithWindows())
+            SetStartWithWindows(_autoStartItem.Checked);
+
+        _settingsForm?.LoadValues();
+    }
+
+    // ---------------------------------------------------------------- settings
+
+    // Passes the stored settings on to the simulation and keeps the tray menu's ticks in step with them.
+    void ApplySettings()
+    {
+        _sim.Intensity = (Intensity)_settings.Snowfall;
+        _sim.WindStrength = _settings.Wind == 0 ? 0.25f : _settings.Wind == 2 ? 2.2f : 1f;
+        _sim.SnowOnWindows = _settings.SnowOnWindows;
+        _sim.SetDepthScale(_settings.DriftDepth == 0 ? 0.6f : _settings.DriftDepth == 2 ? 1.6f : 1f);
+        _sim.AutoPlow = _settings.AutoPlow;
+        _sim.PlowAt = _settings.PlowAt == 0 ? 0.25f : _settings.PlowAt == 2 ? 0.6f : 0.4f;
+
+        for(int i = 0; i < 3; i++)
+        {
+            if(_intensityItems[i] != null)
+                _intensityItems[i].Checked = i == _settings.Snowfall;
+        }
+
+        _autoStartItem.Checked = StartsWithWindows();
+    }
+
+    // Called by the settings window after any change.
+    void OnSettingsChanged()
+    {
+        _settings.Save();
+        ApplySettings();
+    }
+
+    void ShowSettings()
+    {
+        if(_settingsForm == null || _settingsForm.IsDisposed)
+            _settingsForm = new SettingsForm(_settings, _icon ?? MakeIcon(), OnSettingsChanged);
+
+        _settingsForm.Show();
+        _settingsForm.Activate();
+    }
+
     // ---------------------------------------------------------------- updates
 
     void OnUpdateTimer(object? sender, EventArgs e)
     {
         _updateTimer.Interval = 24 * 60 * 60 * 1000;
         Updater.RemoveOldCopy();
-        CheckForUpdate(false);
+        if(_settings.AutoUpdateCheck)
+            CheckForUpdate(false);
     }
 
     void OnUpdateClick(object? sender, EventArgs e)
@@ -355,15 +409,16 @@ internal sealed class SnowApp : ApplicationContext
 
     void SetIntensity(Intensity level)
     {
-        _sim.Intensity = level;
-        for(int i = 0; i < 3; i++)
-            _intensityItems[i].Checked = (Intensity)i == level;
+        _settings.Snowfall = (int)level;
+        OnSettingsChanged();
+        _settingsForm?.LoadValues();
     }
 
     void Quit()
     {
         _timer.Stop();
         _updateTimer.Stop();
+        _settingsForm?.Close();
         _tray.Visible = false;
         _tray.Dispose();
         _overlay.Close();

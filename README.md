@@ -8,9 +8,13 @@ Falling snow for the Windows desktop. Snow settles on the tops of open windows a
 - Double-click it. Nothing else needs installing.
 - The first time, Windows shows a blue "Windows protected your PC" box because the file is not digitally signed. Click "More info", then "Run anyway".
 
-A snowflake icon appears in the system tray (the row of small icons by the clock). Click it to pause, change the amount of snow, send the snowplow, clear settled snow, switch on "Start with Windows", check for updates, or exit. The version number is shown at the top of the menu and when hovering over the icon.
+A snowflake icon appears in the system tray (the row of small icons by the clock). Click it to pause, change the amount of snow, send the snowplow, clear settled snow, switch on "Start with Windows", open the settings window, check for updates, or exit. The version number is shown at the top of the menu and when hovering over the icon.
 
 Keep `SnowDrift.exe` somewhere ordinary such as Documents, Desktop or Downloads, not inside Program Files, so that it can update itself.
+
+## Settings
+
+"Settings..." in the tray menu opens a window for the amount of snow, the wind, how deep drifts get, whether snow settles on windows, when the snowplow comes out, hiding behind full-screen apps, starting with Windows and automatic update checks. Changes apply immediately. They are stored in `settings.json` in the `SnowDrift` folder under the Windows user's AppData\Roaming folder, so they survive restarts and updates.
 
 ## Updates
 
@@ -36,6 +40,8 @@ dotnet run -c Release
 - `Updater.cs` — finds newer releases on GitHub and installs them
 - `Overlay.cs` — the transparent click-through window and all drawing
 - `PlowArt.cs` — draws the snowplow truck from simple shapes
+- `Settings.cs` — the stored settings and the file they are kept in
+- `SettingsForm.cs` — the settings window
 - `Simulation.cs` — flakes, drifts, the snowplow, the cursor and shake behaviour; tuning values are at the top of the `Simulation` class
 - `WindowTracker.cs` — finds open windows and their stacking order
 - `Native.cs` — declarations for the Windows functions used
