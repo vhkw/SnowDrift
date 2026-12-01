@@ -1,11 +1,11 @@
 namespace SnowDrift;
 
-// Draws the little snowplow: a white family car with a plow blade on its nose. It is described as simple shapes on a 62 x 31 grid and painted at
+// Draws the little snowplow: a white family car with a plow blade on its nose. It is described as simple shapes on a 68 x 31 grid and painted at
 // whatever size the screen's scaling needs, so it stays sharp on any monitor and needs no image file.
 // It faces right; the overlay mirrors it when it drives left.
 internal static class PlowArt
 {
-    public const float Width = 62f;
+    public const float Width = 68f;
     public const float Height = 31f;
 
     // Returns the plow as pixels in the form the overlay uses (colour already multiplied by transparency).
@@ -14,8 +14,10 @@ internal static class PlowArt
     //
     // "turn" is how far round the wheels are, from 0 up to 1, where 1 brings the next spoke to where
     // this one started. A run of pictures with "turn" stepping up is what makes the wheels spin.
-    public static uint[] Build(float scale, out int width, out int height, bool readsLeft = false, float turn = 0f)
+    // "lit" is whether the warning light on the roof is in the bright half of its flash.
+    public static uint[] Build(float scale, out int width, out int height, bool readsLeft = false, float turn = 0f, bool lit = false)
     {
+        _lit = lit;
         _backward = readsLeft;
         _turn = turn;
         width = (int)MathF.Ceiling(Width * scale);
@@ -58,9 +60,10 @@ internal static class PlowArt
 
     static bool _backward;
     static float _turn;
+    static bool _lit;
 
     // How many pictures make up one spoke's worth of turning.
-    public const int Frames = 12;
+    public const int Frames = 8;
 
     static uint Rgb(int r, int g, int b)
     {
@@ -99,6 +102,8 @@ internal static class PlowArt
     // hibiscus flower with its yellow stamen. Returns 0 where the decal leaves the paint showing.
     static uint Decal(float x, float y)
     {
+        // (The decal was laid out before the car was lengthened; this slides it along to sit mid-way along the doors.)
+        x -= 2.6f;
         if(x < 18f || x > 37.6f || y < 13.9f || y > 18.9f)
             return 0;
 
@@ -142,18 +147,28 @@ internal static class PlowArt
     // (Smaller numbers are higher up.) Outside the body's length it returns a height below the body.
     static float Top(float x)
     {
-        if(x < 4f || x > 51f)
+        if(x < 4f || x > 57f)
             return 99f;
-        if(x < 6f)
-            return 13.4f - (x - 4f) * 0.5f;         // the upright tail
-        if(x < 13f)
-            return 12.4f - (x - 6f) / 7f * 6.2f;    // the sloping rear window
-        if(x < 31f)
-            return 6.2f - MathF.Sin((x - 13f) / 18f * MathF.PI) * 0.5f;     // the roof, very slightly arched
-        if(x < 40.5f)
-            return 6.2f + (x - 31f) / 9.5f * 6.6f;  // the windscreen
 
-        return 12.8f + (x - 40.5f) / 10.5f * 2.2f;  // the bonnet, falling toward the nose
+        // The back is one smooth curve from the roof round and down to the tail.
+        if(x < 15f)
+        {
+            float back = (15f - x) / 11f;
+
+            return 6.2f + 7.6f * (1f - MathF.Sqrt(1f - back * back));
+        }
+
+        if(x < 36f)
+            return 6.2f - MathF.Sin((x - 15f) / 21f * MathF.PI) * 0.5f;     // the roof, very slightly arched
+        if(x < 46f)
+            return 6.2f + (x - 36f) / 10f * 6.6f;   // the windscreen
+        if(x < 52.5f)
+            return 12.8f + (x - 46f) / 11f * 2.2f;  // the bonnet, falling toward the nose
+
+        // The nose curves over and down.
+        float nose = x - 52.5f;
+
+        return 14.1f + 4.5f - MathF.Sqrt(20.25f - nose * nose);
     }
 
     // Whether a point is inside the painted body of the car.
@@ -162,9 +177,9 @@ internal static class PlowArt
         if(y < Top(x) || y > 22f)
             return false;
 
-        // Rounded lower corners at the tail and the nose.
-        if(y > 20f && (x < 6f || x > 49f))
-            return Distance(x, y, x < 6f ? 6f : 49f, 20f) <= 2f;
+        // Well-rounded lower corners at the tail and the nose.
+        if(y > 18.5f && (x < 7.5f || x > 53.5f))
+            return Distance(x, y, x < 7.5f ? 7.5f : 53.5f, 18.5f) <= 3.5f;
 
         return true;
     }
@@ -174,8 +189,8 @@ internal static class PlowArt
     static uint Sample(float x, float y)
     {
         // Plow blade: a curved slice of a ring, hollow side facing forward.
-        float blade = Distance(x, y, 67f, 18.5f);
-        if(blade >= 11.5f && blade <= 14f && x <= 61f && y >= 6f)
+        float blade = Distance(x, y, 73f, 18.5f);
+        if(blade >= 11.5f && blade <= 14f && x <= 67f && y >= 6f)
             return blade > 13.1f ? Rgb(112, 122, 138) : Rgb(172, 182, 196);
 
         // The car itself is drawn lower than the grid it was designed on, so that with its wheels tucked
@@ -183,12 +198,12 @@ internal static class PlowArt
         y -= 3f;
 
         // Arm holding the blade.
-        if(Box(x, y, 50f, 20.2f, 55.5f, 22.4f))
+        if(Box(x, y, 54f, 19.4f, 61.5f, 21.6f))
             return Rgb(70, 72, 80);
 
         // Wheels: a tyre, then a silver wheel with five dark gaps between its spokes.
         float rear = Distance(x, y, 14f, 22.6f);
-        float front = Distance(x, y, 41f, 22.6f);
+        float front = Distance(x, y, 46.5f, 22.6f);
         float wheel = MathF.Min(rear, front);
         if(wheel <= 5.2f)
         {
@@ -197,7 +212,7 @@ internal static class PlowArt
             if(wheel < 0.9f)
                 return Rgb(60, 62, 70);
 
-            float cx = rear < front ? 14f : 41f;
+            float cx = rear < front ? 14f : 46.5f;
             float turn = MathF.Atan2(y - 22.6f, x - cx) / MathF.Tau * 5f - _turn;
             turn -= MathF.Floor(turn);
 
@@ -205,11 +220,17 @@ internal static class PlowArt
         }
 
         // Warning light on the roof.
-        if(Box(x, y, 20f, 3.2f, 24f, 5.9f, 1f))
-            return Rgb(255, 196, 0);
+        // It flashes: dull amber when dark, and bright with short rays of light around it when lit.
+        if(Box(x, y, 23f, 3.2f, 27f, 5.9f, 1f))
+            return _lit ? Rgb(255, 238, 150) : Rgb(190, 122, 0);
+        if(_lit && Box(x, y, 22.4f, 2.6f, 27.6f, 5.9f, 1.4f))
+            return Rgb(255, 190, 0);
+        if(_lit && (Stroke(x, y, 25f, 1.7f, 25f, 0.5f) <= 0.3f || Stroke(x, y, 21.6f, 2.6f, 20.5f, 1.7f) <= 0.3f || Stroke(x, y, 28.4f, 2.6f, 29.5f, 1.7f) <= 0.3f
+            || Stroke(x, y, 21.3f, 4.6f, 19.9f, 4.6f) <= 0.3f || Stroke(x, y, 28.7f, 4.6f, 30.1f, 4.6f) <= 0.3f))
+            return Rgb(255, 208, 40);
 
         // Door mirror.
-        if(Box(x, y, 37.4f, 11.2f, 39.6f, 13f, 0.7f))
+        if(Box(x, y, 43f, 11.2f, 45.2f, 13f, 0.7f))
             return Rgb(96, 104, 118);
 
         if(!Body(x, y))
@@ -225,15 +246,15 @@ internal static class PlowArt
             return Rgb(52, 55, 64);
 
         // Lights: a slim headlight at the nose, a red light at the tail.
-        if(Box(x, y, 46.2f, 14.6f, 50.4f, 15.8f, 0.5f))
+        if(Box(x, y, 51.4f, 14.9f, 55.6f, 16.1f, 0.5f))
             return Rgb(255, 244, 190);
-        if(Box(x, y, 4.6f, 13.6f, 6.6f, 15.6f, 0.5f))
+        if(Box(x, y, 4.6f, 13.8f, 6.4f, 16.2f, 0.5f))
             return Rgb(214, 40, 44);
 
         // Windows: dark glass set in from the roof line, split by two pillars.
-        if(y <= 12.2f && y >= Top(x) + 1.1f && x >= 8.5f && x <= 39.2f && y >= Top(x - 1.2f) + 0.4f && y >= Top(x + 1.2f) + 0.4f)
+        if(y <= 12.2f && y >= Top(x) + 1.1f && x >= 8.5f && x <= 44.7f && y >= Top(x - 1.2f) + 0.4f && y >= Top(x + 1.2f) + 0.4f)
         {
-            if((x >= 17.2f && x <= 18.3f) || (x >= 27.4f && x <= 28.4f))
+            if((x >= 18.2f && x <= 19.3f) || (x >= 30.6f && x <= 31.6f))
                 return Rgb(238, 241, 246);
 
             // A band of reflected sky across the upper glass.
@@ -246,9 +267,9 @@ internal static class PlowArt
             return decal;
 
         // Door shut lines and handles.
-        if(y > 12.6f && ((x >= 17.6f && x <= 17.95f) || (x >= 27.8f && x <= 28.15f) || (x >= 37.6f && x <= 37.95f)))
+        if(y > 12.6f && ((x >= 18.6f && x <= 18.95f) || (x >= 31f && x <= 31.35f) || (x >= 43.2f && x <= 43.55f)))
             return Rgb(176, 184, 198);
-        if(Box(x, y, 23.6f, 13.1f, 26f, 13.7f) || Box(x, y, 33.4f, 13.1f, 35.8f, 13.7f))
+        if(Box(x, y, 26.8f, 13.1f, 29.2f, 13.7f) || Box(x, y, 39f, 13.1f, 41.4f, 13.7f))
             return Rgb(150, 160, 176);
 
         // White paint, a little shaded below the crease that runs along the doors.

@@ -18,6 +18,8 @@ internal sealed unsafe class Overlay : Form
     // The plow's pictures: one set facing each way, each a run of frames with the wheels a little further round.
     uint[][] _plow = Array.Empty<uint[]>();
     uint[][] _plowLeft = Array.Empty<uint[]>();
+    uint[][] _plowLit = Array.Empty<uint[]>();        // the same again with the warning light lit
+    uint[][] _plowLeftLit = Array.Empty<uint[]>();
     int _plowW, _plowH;
     PenguinParts _penguin = new();
     Frost? _frost;
@@ -150,10 +152,15 @@ internal sealed unsafe class Overlay : Form
 
         _plow = new uint[PlowArt.Frames][];
         _plowLeft = new uint[PlowArt.Frames][];
+        _plowLit = new uint[PlowArt.Frames][];
+        _plowLeftLit = new uint[PlowArt.Frames][];
         for(int i = 0; i < PlowArt.Frames; i++)
         {
-            _plow[i] = PlowArt.Build(scale, out _plowW, out _plowH, false, i / (float)PlowArt.Frames);
-            _plowLeft[i] = PlowArt.Build(scale, out _plowW, out _plowH, true, i / (float)PlowArt.Frames);
+            float turn = i / (float)PlowArt.Frames;
+            _plow[i] = PlowArt.Build(scale, out _plowW, out _plowH, false, turn);
+            _plowLeft[i] = PlowArt.Build(scale, out _plowW, out _plowH, true, turn);
+            _plowLit[i] = PlowArt.Build(scale, out _plowW, out _plowH, false, turn, true);
+            _plowLeftLit[i] = PlowArt.Build(scale, out _plowW, out _plowH, true, turn, true);
         }
         _penguin = PenguinArt.Build(scale);
         _scraperPart = ScraperArt.Build(scale * ScraperSizes[_scraperStep]);
@@ -173,7 +180,10 @@ internal sealed unsafe class Overlay : Form
         // their true rate: at full speed the spokes pass too quickly for the eye and seem to stand still.
         float spokes = l.PlowX * l.PlowDir / (5.2f * _scale) * 0.5f * 5f / MathF.Tau;
         int frame = (int)((spokes - MathF.Floor(spokes)) * PlowArt.Frames) % PlowArt.Frames;
-        uint[] picture = l.PlowDir > 0 ? _plow[frame] : _plowLeft[frame];
+
+        // The warning light flashes a little over twice a second.
+        bool lit = Environment.TickCount64 % 440 < 220;
+        uint[] picture = l.PlowDir > 0 ? (lit ? _plowLit : _plow)[frame] : (lit ? _plowLeftLit : _plowLeft)[frame];
 
         for(int y = 0; y < _plowH; y++)
         {
