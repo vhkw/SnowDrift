@@ -52,6 +52,9 @@ internal sealed class SnowApp : ApplicationContext
     SettingsForm? _settingsForm;
     Icon? _icon;
     readonly System.Windows.Forms.Timer _updateTimer = new();
+    readonly System.Windows.Forms.Timer _dotsTimer = new();
+    string _busyText = "";
+    int _dots;
 
     Rectangle[] _bounds = Array.Empty<Rectangle>();
     Point _origin;
@@ -333,7 +336,7 @@ internal sealed class SnowApp : ApplicationContext
 
         _updateBusy = true;
         if(asked)
-            _updateItem.Text = "Checking for updates...";
+            StartBusy("Checking for updates");
 
         Version? latest = null;
         try
@@ -345,6 +348,7 @@ internal sealed class SnowApp : ApplicationContext
         }
 
         _updateBusy = false;
+        _dotsTimer.Stop();
 
         if(latest != null && latest > Updater.Current)
         {
@@ -364,7 +368,7 @@ internal sealed class SnowApp : ApplicationContext
             return;
 
         _updateBusy = true;
-        _updateItem.Text = "Downloading update...";
+        StartBusy("Downloading update");
 
         string? problem;
         try
@@ -384,8 +388,28 @@ internal sealed class SnowApp : ApplicationContext
         }
 
         _updateBusy = false;
+        _dotsTimer.Stop();
         _updateItem.Text = "Install update " + _available;
         Notify(problem);
+    }
+
+    // Shows a "working on it" message in the update item, with dots that keep moving so it is plainly alive.
+    void StartBusy(string text)
+    {
+        _busyText = text;
+        _dots = 0;
+        _dotsTimer.Interval = 350;
+        _dotsTimer.Tick -= OnDotsTick;
+        _dotsTimer.Tick += OnDotsTick;
+        _dotsTimer.Start();
+        OnDotsTick(null, EventArgs.Empty);
+    }
+
+    // One dot, two dots, three dots, and round again. Spaces fill the gap so the menu does not change width.
+    void OnDotsTick(object? sender, EventArgs e)
+    {
+        _dots = _dots % 3 + 1;
+        _updateItem.Text = _busyText + new string('.', _dots) + new string(' ', 3 - _dots);
     }
 
     void Notify(string message)
@@ -418,6 +442,7 @@ internal sealed class SnowApp : ApplicationContext
     {
         _timer.Stop();
         _updateTimer.Stop();
+        _dotsTimer.Stop();
         _settingsForm?.Close();
         _tray.Visible = false;
         _tray.Dispose();
