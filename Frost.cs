@@ -1,14 +1,16 @@
 namespace SnowDrift;
 
-// A layer of frost over the whole screen. It is a milky haze, thickest around the edges of each monitor
-// and thinner in the middle, with feathery ice crystals growing through it, and the cursor scrapes it away.
+// A layer of frost that covers the whole screen completely, like a frozen windscreen. It is thickest
+// around the edges of each monitor and thinner in the middle, with feathery ice crystals through it,
+// and it is scraped away by dragging with the mouse button held down.
 //
-// The frost is kept as one number per pixel saying how thick it is there. A small table turns a
-// thickness into the colour to draw, so the whole layer can grow in or melt away just by changing
-// the table, without touching the thickness of any pixel.
+// The frost is kept as two numbers per pixel: how thick it is there, which decides its colour, and
+// how much of it is left, which scraping wears away. A small table turns a thickness into the colour
+// to draw, so the whole layer can grow in or melt away just by changing the table.
 internal sealed class Frost
 {
-    public readonly byte[] Thickness;               // 0 = clear glass, 255 = thickest
+    public readonly byte[] Thickness;               // decides the colour: low = thin bluish ice, 255 = thick white frost
+    public readonly byte[] Left;                    // 255 = untouched, 0 = scraped clean
     public readonly uint[] Shade = new uint[256];   // the colour drawn for each thickness, at its present stage of growth
     public float Target = 1f;                       // 1 = freeze over, 0 = thaw
 
@@ -25,6 +27,8 @@ internal sealed class Frost
         _h = height;
         _scale = scale;
         Thickness = new byte[width * height];
+        Left = new byte[width * height];
+        Array.Fill(Left, (byte)255);
 
         Random rng = new Random();
 
@@ -71,7 +75,7 @@ internal sealed class Frost
                     float grain = (((x * 73856093) ^ (y * 19349663)) & 255) / 255f - 0.5f;
                     float haze = 0.30f + 0.30f * border + 0.20f * (blotch - 0.5f);
                     float value = haze + 0.6f * crystals[crystalRow + x] + 0.07f * grain;
-                    Thickness[row + x] = (byte)(Math.Clamp(value, 0f, 1f) * 255f);
+                    Thickness[row + x] = (byte)(Math.Clamp(value, 0.06f, 1f) * 255f);
                 }
             }
         }
@@ -104,7 +108,8 @@ internal sealed class Frost
 
     // Works out the colour for each thickness at the given stage (0 = none yet, 1 = fully frozen).
     // The thickest frost shows first, and since the frost is thickest around the edges of the screen,
-    // it creeps in from the edges toward the middle.
+    // it creeps in from the edges toward the middle. Once it has arrived it is completely solid: thin
+    // frost is a pale blue-grey like ice, thick frost and the crystals are white.
     void SetGrown(float grown)
     {
         _grown = grown;
@@ -112,15 +117,36 @@ internal sealed class Frost
         {
             float thick = m / 255f;
             float reveal = Smooth(Math.Clamp((grown * 1.3f - (1f - thick)) / 0.3f, 0f, 1f));
-            uint a = (uint)(thick * reveal * 0.9f * 255f);
+            uint a = (uint)(reveal * 255f);
 
-            // An icy blue-white, stored already multiplied by its transparency.
-            Shade[m] = (a << 24) | ((232u * a / 255u) << 16) | ((243u * a / 255u) << 8) | (255u * a / 255u);
+            float white = Math.Clamp((thick - 0.12f) / 0.7f, 0f, 1f);
+            uint r = (uint)(168f + 86f * white), g = (uint)(196f + 59f * white), b = (uint)(224f + 31f * white);
+
+            // Stored already multiplied by its transparency.
+            Shade[m] = (a << 24) | ((r * a / 255u) << 16) | ((g * a / 255u) << 8) | (b * a / 255u);
         }
     }
 
-    // Scrapes the frost away along the line the cursor has just moved. Returns how much came off, as a
-    // rough count of shavings, and gives the area of the screen that now needs repainting.
+    // The colour to draw at one pixel: the frost's colour there, thinned by however much has been scraped
+    // off. A scraped-clean pixel is kept the faintest trace short of see-through, because Windows passes
+    // mouse clicks straight through any pixel that is completely see-through, and the scraping has to go
+    // on working over the cleared patches.
+    public uint Pixel(int i)
+    {
+        uint shade = Shade[Thickness[i]];
+        uint left = Left[i];
+        if(left == 255u)
+            return shade;
+
+        uint a = (shade >> 24) * left / 255u;
+        if(a == 0u)
+            return shade == 0u ? 0u : 0x01000000u;
+
+        return (a << 24) | ((((shade >> 16) & 0xFF) * left / 255u) << 16) | ((((shade >> 8) & 0xFF) * left / 255u) << 8) | ((shade & 0xFF) * left / 255u);
+    }
+
+    // Scrapes the frost away along the line the scraper has just been dragged. Returns how much came off,
+    // as a rough count of shavings, and gives the area of the screen that now needs repainting.
     public int Scrape(float fromX, float fromY, float toX, float toY, out Rectangle touched)
     {
         touched = Rectangle.Empty;
@@ -129,7 +155,7 @@ internal sealed class Frost
         if(distance < 0.5f || _grown < 0.35f)
             return 0;
 
-        float radius = 20f * _scale;
+        float radius = 26f * _scale;
         float core = radius * 0.55f;                // inside this it is scraped clean
         int steps = Math.Clamp((int)(distance / (radius * 0.4f)) + 1, 1, 60);
         long removed = 0;
@@ -155,12 +181,12 @@ internal sealed class Frost
                     keep = Math.Clamp(keep * keep + (grit - 0.5f) * 0.5f * keep, 0f, 1f);
 
                     int i = y * _w + x;
-                    byte before = Thickness[i];
+                    byte before = Left[i];
                     byte after = (byte)(before * keep);
                     if(after < before)
                     {
                         removed += before - after;
-                        Thickness[i] = after;
+                        Left[i] = after;
                     }
                 }
             }

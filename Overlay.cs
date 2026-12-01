@@ -20,6 +20,10 @@ internal sealed unsafe class Overlay : Form
     PenguinParts _penguin = new();
     Frost? _frost;
     bool _repaintFrost;
+    Cursor? _scraper;
+    bool _scraping;
+    Point _scrapeFrom, _shavingsAt;
+    int _shavings;
     readonly System.Diagnostics.Stopwatch _frostClock = System.Diagnostics.Stopwatch.StartNew();
     double _frostLast;
     float _scale = 1f;
@@ -97,6 +101,7 @@ internal sealed unsafe class Overlay : Form
         _px = (uint*)bits;
         _dirty.Clear();
         _frost = null;      // the frost was made for the old layout; the app freezes the new one again if it was on
+        EndFreezeMode();
 
         Bounds = area;
         Present();
@@ -437,14 +442,13 @@ internal sealed unsafe class Overlay : Form
         }
 
         // With frost on the screen, "wiping" means putting the frost back, not clearing to nothing.
-        byte[] thickness = _frost.Thickness;
-        uint[] shade = _frost.Shade;
+        Frost frost = _frost;
         for(int y = y0; y < y1; y++)
         {
             int row = y * _w;
             uint* line = _px + (nint)row;
             for(int x = x0; x < x1; x++)
-                line[x] = shade[thickness[row + x]];
+                line[x] = frost.Pixel(row + x);
         }
     }
 
@@ -452,6 +456,11 @@ internal sealed unsafe class Overlay : Form
 
     // Frosts over the given monitors (in overlay pixels). Normally it creeps in from the edges; with
     // "instant" it is simply there, which is used to put it back after the monitor layout changes.
+    //
+    // A frozen screen works differently from the snow. The snow lets every click pass through to
+    // whatever is underneath. The frost covers the screen completely, so while it is on, this window
+    // takes the mouse itself: the pointer becomes an ice scraper, and dragging with the button held
+    // down scrapes the frost off.
     public void Freeze(Rectangle[] screens, bool instant)
     {
         if(_px == null)
@@ -463,26 +472,132 @@ internal sealed unsafe class Overlay : Form
 
         _frostLast = _frostClock.Elapsed.TotalSeconds;
         _repaintFrost = true;
+
+        SetClickThrough(false);
+        _scraper ??= MakeScraper();
+        Cursor = _scraper;
     }
 
     public void Thaw()
     {
         if(_frost != null)
             _frost.Target = 0f;
+
+        EndFreezeMode();
     }
 
-    // Scrapes frost away along the cursor's latest movement. Returns a rough count of the shavings
-    // that came off, so the app can let them fall.
-    public int ScrapeFrost(Point from, Point to)
+    // Back to how the snow works: clicks pass through again and the pointer is the ordinary one.
+    void EndFreezeMode()
     {
-        if(_frost == null || _frost.Target <= 0f)
-            return 0;
+        _scraping = false;
+        _shavings = 0;
+        if(IsHandleCreated)
+        {
+            Capture = false;
+            SetClickThrough(true);
+            Cursor = Cursors.Default;
+        }
+    }
 
-        int shavings = _frost.Scrape(from.X, from.Y, to.X, to.Y, out Rectangle touched);
-        if(!touched.IsEmpty)
-            _dirty.Add(touched);
+    void SetClickThrough(bool on)
+    {
+        if(!IsHandleCreated)
+            return;
 
-        return shavings;
+        int style = Native.GetWindowLong(Handle, Native.GWL_EXSTYLE);
+        int wanted = on ? style | Native.WS_EX_TRANSPARENT : style & ~Native.WS_EX_TRANSPARENT;
+        if(wanted != style)
+            Native.SetWindowLong(Handle, Native.GWL_EXSTYLE, wanted);
+    }
+
+    // Scraping only happens while the left button is held down and the mouse is moving.
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        if(_frost != null && _frost.Target > 0f && e.Button == MouseButtons.Left)
+        {
+            _scraping = true;
+            _scrapeFrom = e.Location;
+            Capture = true;     // keep getting the mouse for the whole drag
+        }
+
+        base.OnMouseDown(e);
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        if(_scraping && _frost != null)
+        {
+            int came = _frost.Scrape(_scrapeFrom.X, _scrapeFrom.Y, e.X, e.Y, out Rectangle touched);
+            if(!touched.IsEmpty)
+                _dirty.Add(touched);
+
+            _shavings += came;
+            _shavingsAt = e.Location;
+            _scrapeFrom = e.Location;
+        }
+
+        base.OnMouseMove(e);
+    }
+
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        if(e.Button == MouseButtons.Left)
+        {
+            _scraping = false;
+            Capture = false;
+        }
+
+        base.OnMouseUp(e);
+    }
+
+    // Hands over the shavings scraped off since the last call, and where, so the app can let them fall.
+    public int TakeShavings(out Point at)
+    {
+        int count = Math.Min(_shavings, 6);
+        at = _shavingsAt;
+        _shavings = 0;
+
+        return count;
+    }
+
+    // Draws the ice scraper that replaces the pointer: a pale blue blade on a red handle, held at an
+    // angle. The middle of the blade's edge is at the middle of the picture, because that is the point
+    // Windows treats as the tip of a pointer made this way.
+    Cursor MakeScraper()
+    {
+        int size = (int)(64f * _scale);
+        float k = size / 64f;
+        Bitmap bitmap = new Bitmap(size, size);
+
+        // A point given as a distance along the handle and across it, measured from the blade's edge.
+        PointF At(float along, float across)
+        {
+            return new PointF((32f + along * 0.7071f - across * 0.7071f) * k, (32f + along * 0.7071f + across * 0.7071f) * k);
+        }
+
+        using(Graphics g = Graphics.FromImage(bitmap))
+        {
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            g.Clear(Color.Transparent);
+
+            using SolidBrush handle = new SolidBrush(Color.FromArgb(214, 72, 52));
+            using SolidBrush grip = new SolidBrush(Color.FromArgb(160, 44, 32));
+            using SolidBrush blade = new SolidBrush(Color.FromArgb(240, 176, 218, 248));
+            using Pen outline = new Pen(Color.FromArgb(60, 92, 124), 1.4f * k);
+            using Pen edge = new Pen(Color.FromArgb(38, 58, 80), 2.6f * k);
+
+            g.FillPolygon(handle, new[] { At(11f, -4.5f), At(38f, -4.5f), At(38f, 4.5f), At(11f, 4.5f) });
+            PointF end = At(38f, 0f);
+            g.FillEllipse(handle, end.X - 4.5f * k, end.Y - 4.5f * k, 9f * k, 9f * k);
+            g.FillPolygon(grip, new[] { At(24f, -4.5f), At(34f, -4.5f), At(34f, 4.5f), At(24f, 4.5f) });
+
+            PointF[] shape = { At(0f, -13f), At(0f, 13f), At(13f, 8f), At(13f, -8f) };
+            g.FillPolygon(blade, shape);
+            g.DrawPolygon(outline, shape);
+            g.DrawLine(edge, At(0f, -13f), At(0f, 13f));
+        }
+
+        return new Cursor(bitmap.GetHicon());
     }
 
     void PaintFrost()
@@ -490,11 +605,10 @@ internal sealed unsafe class Overlay : Form
         if(_frost == null)
             return;
 
-        byte[] thickness = _frost.Thickness;
-        uint[] shade = _frost.Shade;
+        Frost frost = _frost;
         int count = _w * _h;
         for(int i = 0; i < count; i++)
-            _px[i] = shade[thickness[i]];
+            _px[i] = frost.Pixel(i);
     }
 
     // The three layers of a drift, oldest at the bottom: pale blue, a lighter blue, then fresh white on top.

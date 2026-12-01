@@ -91,7 +91,6 @@ internal sealed class SnowApp : ApplicationContext
     readonly ToolStripMenuItem _autoStartItem = new("Start with Windows");
     readonly ToolStripMenuItem _freezeItem = new("Freeze the screen");
     Rectangle[] _localBounds = Array.Empty<Rectangle>();
-    Point _lastCursor;
     readonly Settings _settings = Settings.Load();
     SettingsForm? _settingsForm;
     Icon? _icon;
@@ -199,11 +198,15 @@ internal sealed class SnowApp : ApplicationContext
         Native.GetCursorPos(out POINT cursor);
         Point pointer = new Point(cursor.X - _origin.X, cursor.Y - _origin.Y);
 
-        // With the screen frozen, the cursor scrapes the frost off and the shavings fall.
-        int shavings = _overlay.ScrapeFrost(_lastCursor, pointer);
-        _lastCursor = pointer;
+        // With the screen frozen, Esc clears it. The key is read directly from the keyboard, so it
+        // works whichever program the keyboard happens to belong to at that moment.
+        if(_freezeItem.Checked && (Native.GetAsyncKeyState(Native.VK_ESCAPE) & 0x8000) != 0)
+            _freezeItem.Checked = false;
+
+        // Whatever frost has been scraped off since the last frame falls away as shavings.
+        int shavings = _overlay.TakeShavings(out Point scraped);
         if(shavings > 0)
-            _sim.Shavings(pointer.X, pointer.Y, shavings);
+            _sim.Shavings(scraped.X, scraped.Y, shavings);
 
         _sim.Step(dt, _tracker.Windows, _origin, pointer);
         _overlay.Render(_sim, _fullScreen);
@@ -246,6 +249,7 @@ internal sealed class SnowApp : ApplicationContext
 
         // Ticked, the screen frosts over. Unticked, it thaws.
         _freezeItem.CheckOnClick = true;
+        _freezeItem.ShortcutKeyDisplayString = "Esc to clear";
         _freezeItem.CheckedChanged += OnFreezeChanged;
         menu.Items.Add(_freezeItem);
         menu.Items.Add("Clear settled snow", null, (s, e) => _sim.ClearSnow());
@@ -332,6 +336,14 @@ internal sealed class SnowApp : ApplicationContext
 
     void OnFreezeChanged(object? sender, EventArgs e)
     {
+        // The frost is drawn by the same clock as the snow, and Esc is watched by it too, so the screen
+        // cannot be frozen while everything is paused: there would be no way to see it or to clear it.
+        if(_freezeItem.Checked && !_timer.Enabled)
+        {
+            _freezeItem.Checked = false;
+            return;
+        }
+
         if(_freezeItem.Checked)
             _overlay.Freeze(_localBounds, false);
         else
