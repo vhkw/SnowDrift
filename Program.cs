@@ -8,9 +8,14 @@ namespace SnowDrift;
 
 internal static class Program
 {
+    // True when this copy was started by the one before it, having just updated itself.
+    public static bool JustUpdated;
+
     [STAThread]
     static void Main(string[] args)
     {
+        JustUpdated = args.Contains("--updated");
+
         // Only one copy at a time. A copy started by an update waits for the old one to finish closing.
         using Mutex mutex = new Mutex(false, "SnowDrift.SingleInstance");
         bool first;
@@ -474,24 +479,45 @@ internal sealed class SnowApp : ApplicationContext
 
     // ---------------------------------------------------------------- updates
 
+    // Runs a few seconds after the app starts and then every four hours. With automatic updates on, a
+    // newer version is downloaded and swapped in without anyone having to do anything: the app restarts
+    // itself on the new version, which takes a few seconds. The one thing it waits for is a frozen
+    // screen, so that it never restarts in the middle of someone scraping frost; it then looks again
+    // every two minutes until the screen is clear.
     void OnUpdateTimer(object? sender, EventArgs e)
     {
-        _updateTimer.Interval = 24 * 60 * 60 * 1000;
+        _updateTimer.Interval = 4 * 60 * 60 * 1000;
         Updater.RemoveOldCopy();
-        if(_settings.AutoUpdateCheck)
+
+        // The first time round after an update, say so, since the snow will have started afresh.
+        if(Program.JustUpdated)
+        {
+            Program.JustUpdated = false;
+            Notify("SnowDrift has updated itself to version " + Updater.Current + ".");
+        }
+
+        if(!_settings.AutoUpdateCheck)
+            return;
+
+        if(_available == null)
             CheckForUpdate(false);
+        else if(_freezeItem.Checked)
+            _updateTimer.Interval = 2 * 60 * 1000;
+        else
+            InstallUpdate(true);
     }
 
     void OnUpdateClick(object? sender, EventArgs e)
     {
         if(_available != null)
-            InstallUpdate();
+            InstallUpdate(false);
         else
             CheckForUpdate(true);
     }
 
     // "asked" is true when the person chose Check for updates: the answer then appears in the menu itself.
-    // The automatic daily check stays silent unless it finds something new, which it announces by the clock.
+    // The automatic check stays silent, and installs whatever it finds. (With automatic updates switched off
+    // in Settings it is not run at all, and an update is only found by asking.)
     async void CheckForUpdate(bool asked)
     {
         if(_updateBusy)
@@ -518,14 +544,24 @@ internal sealed class SnowApp : ApplicationContext
             bool news = latest != _available;
             _available = latest;
             OfferUpdate(latest);
-            if(news && !asked)
+            // Found by the automatic check: install it straight away, or as soon as the screen is no longer frozen.
+            if(!asked && _settings.AutoUpdateCheck)
+            {
+                if(_freezeItem.Checked)
+                    _updateTimer.Interval = 2 * 60 * 1000;
+                else
+                    InstallUpdate(true);
+            }
+            else if(news && !asked)
                 Notify("Version " + latest + " is available. Click the snowflake and choose Install update.");
         }
         else if(asked)
             _updateItem.Text = latest == null ? "Could not check. Click to try again" : "SnowDrift is up to date";
     }
 
-    async void InstallUpdate()
+    // "quiet" is true when the app is updating itself unasked: a failure is then kept to itself, since
+    // nobody asked for anything, and it simply tries again at the next check. The menu still offers the update.
+    async void InstallUpdate(bool quiet)
     {
         if(_updateBusy || _available == null)
             return;
@@ -553,7 +589,8 @@ internal sealed class SnowApp : ApplicationContext
         _updateBusy = false;
         StopBusy();
         OfferUpdate(_available);
-        Notify(problem);
+        if(!quiet)
+            Notify(problem);
     }
 
     // Words the update row as an offer to install the given version, flagged "New" at its right-hand end.

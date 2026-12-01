@@ -32,7 +32,9 @@ Once in a long while (every ten to twenty minutes) a cold-stunned iguana drops f
 
 ## Updates
 
-SnowDrift looks for a newer release a few seconds after it starts and then once a day. When it finds one, a notification appears by the clock and the tray menu item "Check for updates" changes to "Install update" with the version number. Clicking "Check for updates" keeps the menu open and shows the answer in the same spot. Clicking it downloads the new `SnowDrift.exe`, swaps it in for the old one and restarts the app. Nothing is installed without that click.
+SnowDrift keeps itself up to date. A few seconds after it starts, and then every four hours, it looks for a newer release. When it finds one it downloads the new `SnowDrift.exe`, swaps it in for the old one and restarts itself, which takes a few seconds; a notification by the clock says which version it is now on. It waits if the screen is frozen, so it never restarts while someone is scraping frost. Settings are kept.
+
+"Install updates automatically" in Settings switches this off. Updates can then be found with "Check for updates" in the tray menu, which keeps the menu open, shows the answer in the same spot, and changes to "Install update" with the version number when there is one.
 
 Version 1.0.1 has no updater. Replace it once by hand with a newer `SnowDrift.exe`.
 

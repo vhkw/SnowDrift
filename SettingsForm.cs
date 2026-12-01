@@ -20,7 +20,7 @@ internal sealed class SettingsForm : Form
     readonly CheckBox _autoPenguin = NewCheck("Send a penguin to clear the tops of windows automatically");
     readonly CheckBox _hideFullScreen = NewCheck("Hide the snow while a full-screen app or video is showing");
     readonly CheckBox _startup = NewCheck("Start SnowDrift when Windows starts");
-    readonly CheckBox _autoUpdate = NewCheck("Check for updates automatically");
+    readonly CheckBox _autoUpdate = NewCheck("Install updates automatically");
 
     // "changed" is called after any setting is altered, so the app can save and apply it.
     public SettingsForm(Settings settings, Icon icon, Action changed)
