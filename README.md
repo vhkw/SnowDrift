@@ -20,6 +20,8 @@ While the screen is frozen the frost takes the mouse, so nothing underneath can 
 
 "Christmas lights" in the tray menu hangs a string of twinkling coloured bulbs along the top of each monitor. The choice is remembered.
 
+Once in a long while (every ten to twenty minutes) a cold-stunned iguana drops from the top of the screen, as they do from the trees in Key West on a cold morning. It lands on its back in the snow, lies there a few seconds, then thaws, rolls over and runs off. "Drop an iguana" in the tray menu sends one straight away.
+
 ## Settings
 
 "Settings..." in the tray menu opens a window for the amount of snow, the wind, how deep drifts get, whether snow settles on windows, when the snowplow and the penguins come out, hiding behind full-screen apps, starting with Windows and automatic update checks. Changes apply immediately. They are stored in `settings.json` in the `SnowDrift` folder under the Windows user's AppData\Roaming folder, so they survive restarts and updates.
@@ -58,4 +60,5 @@ dotnet run -c Release
 - `WindowTracker.cs` — finds open windows and their stacking order
 - `Frost.cs` — the layer of frost for "Freeze the screen", and scraping it off with the cursor
 - `HintArt.cs` — draws the "Press esc to exit" reminder shown on a frozen screen
+- `IguanaArt.cs` — paints the iguana
 - `Native.cs` — declarations for the Windows functions used

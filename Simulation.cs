@@ -281,6 +281,155 @@ internal sealed class Simulation
             else
                 RunPenguin(l, dt);
         }
+
+        RunIguana(dt);
+    }
+
+    // ---------------------------------------------------------------- the iguana
+
+    // Once in a long while a cold-stunned iguana drops from the top of a screen, lands on its back in
+    // the snow with its legs in the air, lies there a few seconds, then thaws, rolls over and runs off.
+    public const int IguanaFalling = 1, IguanaLying = 2, IguanaRolling = 3, IguanaRunning = 4;
+    const float IguanaLieTime = 5.5f, IguanaRollTime = 0.45f;
+
+    public int IguanaState;
+    public float IguanaX, IguanaY;      // where its body meets the snow (or, falling, where its middle is)
+    public float IguanaTurn;            // degrees; 0 = the right way up, 180 = on its back
+    public float IguanaRise;            // how far its middle is held above the snow, in its own grid units
+    public float IguanaLift;            // extra height from a bounce or a hop, in pixels
+    public float IguanaStride;          // counts strides while running
+    public int IguanaDir = 1;
+    public Ledge? IguanaFloor;
+    float _iguanaT, _iguanaVy, _iguanaSpin;
+    double _nextIguana = -1;
+
+    // Drops one now, unless one is already about.
+    public void DropIguana()
+    {
+        if(IguanaState != 0)
+            return;
+
+        List<Ledge> floors = Ledges.FindAll(l => l.IsFloor && l.Width > 0);
+        if(floors.Count == 0)
+            return;
+
+        Ledge floor = floors[_rng.Next(floors.Count)];
+        float top = 0f;
+        foreach(Rectangle s in _screens)
+        {
+            if(s.Left == floor.Left)
+                top = s.Top;
+        }
+
+        IguanaFloor = floor;
+        IguanaX = floor.Left + Rand(0.15f, 0.85f) * floor.Width;
+        IguanaY = top - 30f * Scale;
+        IguanaTurn = Rand(0f, 360f);
+        IguanaRise = 0f;
+        IguanaLift = 0f;
+        IguanaDir = Rand() < 0.5f ? -1 : 1;
+        _iguanaVy = 0f;
+        _iguanaSpin = Rand(60f, 130f) * (Rand() < 0.5f ? -1f : 1f);
+        _iguanaT = 0f;
+        IguanaState = IguanaFalling;
+    }
+
+    float IguanaGround(Ledge floor)
+    {
+        int k = Math.Clamp((int)(IguanaX - floor.Left), 0, floor.H.Length - 1);
+
+        return floor.Top - floor.H[k] * 0.7f;
+    }
+
+    void RunIguana(float dt)
+    {
+        // It is rare: the first comes after four to ten minutes, and then one every ten to twenty.
+        if(_nextIguana < 0)
+            _nextIguana = _time + Rand(240f, 600f);
+
+        if(IguanaState == 0)
+        {
+            if(_time >= _nextIguana)
+            {
+                _nextIguana = _time + Rand(600f, 1200f);
+                DropIguana();
+            }
+
+            return;
+        }
+
+        Ledge? floor = IguanaFloor;
+        if(floor == null || !Ledges.Contains(floor))
+        {
+            IguanaState = 0;
+            return;
+        }
+
+        _iguanaT += dt;
+        switch(IguanaState)
+        {
+            case IguanaFalling:
+                // Stiff as a board, turning slowly end over end.
+                _iguanaVy = MathF.Min(_iguanaVy + Gravity * Scale * dt, 640f * Scale);
+                IguanaY += _iguanaVy * dt;
+                IguanaTurn += _iguanaSpin * dt;
+                if(IguanaY >= IguanaGround(floor) - 4f * IguanaArt.Size * Scale)
+                {
+                    // Thump. It ends up on its back and the snow flies.
+                    IguanaState = IguanaLying;
+                    IguanaTurn = 180f;
+                    IguanaRise = 4f;
+                    _iguanaT = 0f;
+                    for(int i = 0; i < 34; i++)
+                        AddLoose(IguanaX + Rand(-22f, 22f) * Scale, IguanaGround(floor) - Rand(2f, 12f) * Scale, Rand(-170f, 170f) * Scale, -Rand(90f, 300f) * Scale, true);
+                }
+                break;
+
+            case IguanaLying:
+                // A bounce that dies away at once, then stillness, then a couple of twitches as it thaws.
+                IguanaY = IguanaGround(floor);
+                IguanaLift = 9f * Scale * MathF.Exp(-_iguanaT * 6f) * MathF.Abs(MathF.Sin(_iguanaT * 13f));
+                bool twitching = (_iguanaT > 3.6f && _iguanaT < 3.85f) || (_iguanaT > 4.5f && _iguanaT < 4.9f) || _iguanaT > 5.2f;
+                IguanaTurn = 180f + (twitching ? MathF.Sin(_iguanaT * 46f) * 7f : 0f);
+                if(_iguanaT >= IguanaLieTime)
+                {
+                    IguanaState = IguanaRolling;
+                    _iguanaT = 0f;
+                }
+                break;
+
+            case IguanaRolling:
+                // A hop and a half-turn puts it back on its feet.
+                float done = MathF.Min(1f, _iguanaT / IguanaRollTime);
+                float eased = done * done * (3f - 2f * done);
+                IguanaY = IguanaGround(floor);
+                IguanaTurn = 180f + 180f * eased;
+                IguanaRise = 4f + 3.5f * eased;
+                IguanaLift = MathF.Sin(done * MathF.PI) * 14f * Scale;
+                if(done >= 1f)
+                {
+                    IguanaState = IguanaRunning;
+                    IguanaTurn = 0f;
+                    IguanaLift = 0f;
+                    _iguanaT = 0f;
+                }
+                break;
+
+            default:
+                // Off it goes, belly low, kicking up a little snow, until it is off the edge of the screen.
+                float speed = MathF.Min(190f, 60f + _iguanaT * 260f) * Scale;
+                IguanaX += IguanaDir * speed * dt;
+                IguanaStride += speed * dt / (7f * Scale);
+                IguanaY += (IguanaGround(floor) - IguanaY) * MathF.Min(1f, 12f * dt);
+                IguanaTurn = MathF.Sin(IguanaStride * MathF.PI) * 3.5f;
+                IguanaRise = 7.5f;
+                if(Rand() < 14f * dt)
+                    AddLoose(IguanaX - IguanaDir * Rand(6f, 22f) * Scale, IguanaY - Rand(1f, 5f) * Scale, -IguanaDir * Rand(20f, 90f) * Scale, -Rand(40f, 120f) * Scale, true);
+
+                if(IguanaX < floor.Left - 50f * Scale || IguanaX > floor.Right + 50f * Scale)
+                    IguanaState = 0;
+                break;
+        }
     }
 
     // ---------------------------------------------------------------- flakes

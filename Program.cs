@@ -268,6 +268,7 @@ internal sealed class SnowApp : ApplicationContext
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Send snowplow", null, (s, e) => _sim.SendPlows());
         menu.Items.Add("Send penguins", null, (s, e) => _sim.SendPenguins());
+        menu.Items.Add("Drop an iguana", null, (s, e) => _sim.DropIguana());
 
         // Ticked, the screen frosts over. Unticked, it thaws.
         _freezeItem.CheckOnClick = true;

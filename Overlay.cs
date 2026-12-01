@@ -167,6 +167,7 @@ internal sealed unsafe class Overlay : Form
         _penguin = PenguinArt.Build(scale);
         _scraperPart = ScraperArt.Build(scale * ScraperSizes[_scraperStep]);
         _shards = ShardArt.Build(scale);
+        _iguana = IguanaArt.Build(scale);
         _hint = HintArt.Build(scale, out _hintW, out _hintH);
         _scale = scale;
     }
@@ -426,6 +427,8 @@ internal sealed unsafe class Overlay : Form
             if(l.PlowActive)
                 DrawPlow(l);
         }
+
+        DrawIguana(sim, hidden);
 
         // The lights hang in front of the windows but behind the falling snow.
         if(_lightsOn)
@@ -958,6 +961,20 @@ internal sealed unsafe class Overlay : Form
         }
 
         _px = null;
+    }
+
+    PenguinPart[] _iguana = Array.Empty<PenguinPart>();
+
+    // The iguana: stiff while it falls and lies on its back, mid-stride once it is up and running.
+    void DrawIguana(Simulation sim, List<Rectangle> hidden)
+    {
+        Ledge? floor = sim.IguanaFloor;
+        if(sim.IguanaState == 0 || floor == null || _iguana.Length < 3 || IsHidden(hidden, (floor.Left + floor.Right) / 2, floor.Top - 1))
+            return;
+
+        PenguinPart picture = sim.IguanaState == Simulation.IguanaRunning ? _iguana[1 + ((int)sim.IguanaStride & 1)] : _iguana[0];
+        float y = sim.IguanaY - sim.IguanaRise * IguanaArt.Size * _scale - sim.IguanaLift;
+        BlitPart(picture, sim.IguanaX, y, sim.IguanaTurn, 1f, 1f, sim.IguanaDir < 0, floor, int.MaxValue);
     }
 
     // ---------------------------------------------------------------- Christmas lights
