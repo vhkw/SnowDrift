@@ -13,6 +13,7 @@ internal sealed class SettingsForm : Form
     readonly TrackBar _plowAt = NewSlider();
     readonly CheckBox _onWindows = NewCheck("Let snow settle on top of windows");
     readonly CheckBox _autoPlow = NewCheck("Send the snowplow automatically");
+    readonly CheckBox _autoPenguin = NewCheck("Send a penguin to clear the tops of windows automatically");
     readonly CheckBox _hideFullScreen = NewCheck("Hide the snow while a full-screen app or video is showing");
     readonly CheckBox _startup = NewCheck("Start SnowDrift when Windows starts");
     readonly CheckBox _autoUpdate = NewCheck("Check for updates automatically");
@@ -57,6 +58,9 @@ internal sealed class SettingsForm : Form
         AddWide(table, _autoPlow);
         AddSlider(table, "Plow when the snow is", _plowAt, "Shallow", "Deep");
 
+        AddHeading(table, "Penguins");
+        AddWide(table, _autoPenguin);
+
         AddHeading(table, "General");
         AddWide(table, _hideFullScreen);
         AddWide(table, _startup);
@@ -95,6 +99,7 @@ internal sealed class SettingsForm : Form
         _plowAt.ValueChanged += OnChanged;
         _onWindows.CheckedChanged += OnChanged;
         _autoPlow.CheckedChanged += OnChanged;
+        _autoPenguin.CheckedChanged += OnChanged;
         _hideFullScreen.CheckedChanged += OnChanged;
         _startup.CheckedChanged += OnChanged;
         _autoUpdate.CheckedChanged += OnChanged;
@@ -110,6 +115,7 @@ internal sealed class SettingsForm : Form
         _plowAt.Value = _settings.PlowAt;
         _onWindows.Checked = _settings.SnowOnWindows;
         _autoPlow.Checked = _settings.AutoPlow;
+        _autoPenguin.Checked = _settings.AutoPenguin;
         _hideFullScreen.Checked = _settings.HideOnFullScreen;
         _startup.Checked = SnowApp.StartsWithWindows();
         _autoUpdate.Checked = _settings.AutoUpdateCheck;
@@ -128,6 +134,7 @@ internal sealed class SettingsForm : Form
         _settings.PlowAt = _plowAt.Value;
         _settings.SnowOnWindows = _onWindows.Checked;
         _settings.AutoPlow = _autoPlow.Checked;
+        _settings.AutoPenguin = _autoPenguin.Checked;
         _settings.HideOnFullScreen = _hideFullScreen.Checked;
         _settings.AutoUpdateCheck = _autoUpdate.Checked;
         _plowAt.Enabled = _settings.AutoPlow;

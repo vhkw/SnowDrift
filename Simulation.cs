@@ -79,6 +79,13 @@ internal sealed class Ledge
     public bool Seen;
     public float SpillLeft, SpillRight;          // snow that has slid off each end
     public float SlideDebt;                      // snow left behind by a moving window, not yet turned into flakes
+
+    // Penguin. Only window tops have one.
+    public int PenguinState;                     // 0 = none; otherwise one of the Simulation.Penguin... stages
+    public float PenguinPos;                     // columns from the left end of the ledge (its middle when standing, its nose when sliding)
+    public int PenguinDir = 1;                   // 1 = heading right, -1 = heading left
+    public float PenguinT;                       // seconds spent in the current stage
+    public float PenguinCarried;                 // snow scooped up and not yet set down ahead of it
     public ShakeDetector ShakeX, ShakeY;
 
     // Snowplow. Only floors have one.
@@ -122,6 +129,18 @@ internal sealed class Simulation
     public float DepthScale = 1f;       // multiplies how deep drifts may get (1 = normal)
     public bool AutoPlow = true;        // false = the plow only comes when sent from the menu
     public float PlowAt = 0.4f;         // the plow comes out when the floor drift averages this share of its maximum
+    public bool AutoPenguin = true;     // false = penguins only come when sent from the menu
+
+    // The stages of a penguin's visit, in order, and how long the timed ones last.
+    public const int PenguinRising = 1;     // pops up out of the snow
+    public const int PenguinWaddling = 2;   // takes a few steps
+    public const int PenguinSliding = 3;    // belly-slides the length of the window, pushing the snow
+    public const int PenguinShaking = 4;    // stands up at the far end and shakes itself off
+    public const int PenguinLeaving = 5;    // drops back out of sight
+    public const float PenguinRiseTime = 0.45f;
+    const float PenguinWaddleTime = 0.9f;
+    const float PenguinShakeTime = 0.7f;
+    const float PenguinAt = 0.5f;           // a penguin comes when a window's drift averages this share of its maximum
 
     readonly Dictionary<IntPtr, Ledge> _byWindow = new();
     readonly List<Ledge> _gone = new();
@@ -198,6 +217,16 @@ internal sealed class Simulation
         }
     }
 
+    // Sends a penguin across the top of every window straight away.
+    public void SendPenguins()
+    {
+        foreach(Ledge l in Ledges)
+        {
+            if(!l.IsFloor)
+                StartPenguin(l);
+        }
+    }
+
     // Sends a snowplow across the bottom of every monitor straight away.
     public void SendPlows()
     {
@@ -225,6 +254,8 @@ internal sealed class Simulation
         {
             if(l.IsFloor)
                 RunPlow(l, dt);
+            else
+                RunPenguin(l, dt);
         }
     }
 
@@ -628,20 +659,8 @@ internal sealed class Simulation
 
         // Set the scraped snow down just ahead of the blade as a wedge-shaped heap, which the blade
         // then scrapes up again next frame. The effect is a heap that travels along in front of the plow.
-        // The wedge is made as big as the scraped snow allows, up to the height of the blade.
-        int reach = (int)(PlowReach * Scale);
         float mound = PlowMound * Scale;
-        float low = 0f, high = mound;
-        for(int i = 0; i < 12; i++)
-        {
-            float mid = (low + high) / 2f;
-            if(HeapNeeds(l, blade, dir, reach, mound, mid, false) <= l.PlowCarried)
-                low = mid;
-            else
-                high = mid;
-        }
-
-        l.PlowCarried = MathF.Max(0f, l.PlowCarried - HeapNeeds(l, blade, dir, reach, mound, low, true));
+        l.PlowCarried = BuildHeap(l, blade, dir, (int)(PlowReach * Scale), mound, l.PlowCarried);
 
         // Whatever does not fit in the heap is thrown up and forward as spray, and is gone.
         float flake = 9f * Scale * Scale;
@@ -655,6 +674,23 @@ internal sealed class Simulation
             l.PlowCarried = 40f * flake;
 
         l.Active = 40;
+    }
+
+    // Builds the biggest wedge-shaped heap ahead of a pusher (the plow's blade or the penguin) that the
+    // snow it is carrying allows, up to the given height. Returns how much snow is left over.
+    float BuildHeap(Ledge l, int front, int dir, int reach, float mound, float carried)
+    {
+        float low = 0f, high = mound;
+        for(int i = 0; i < 12; i++)
+        {
+            float mid = (low + high) / 2f;
+            if(HeapNeeds(l, front, dir, reach, mound, mid, false) <= carried)
+                low = mid;
+            else
+                high = mid;
+        }
+
+        return MathF.Max(0f, carried - HeapNeeds(l, front, dir, reach, mound, low, true));
     }
 
     // How much snow it takes to build a heap of the given height ahead of the blade, on top of what is
@@ -698,6 +734,169 @@ internal sealed class Simulation
         f.Alpha = (byte)Rand(200f, 255f);
         f.Fading = true;
         Flakes[FlakeCount++] = f;
+    }
+
+    // ---------------------------------------------------------------- penguin
+
+    void StartPenguin(Ledge l)
+    {
+        // Needs a window wide enough to be worth a run-up.
+        int n = l.H.Length;
+        if(l.PenguinState != 0 || n < (int)(220f * Scale))
+            return;
+
+        float inset = 22f * Scale;
+        l.PenguinState = PenguinRising;
+        l.PenguinT = 0f;
+        l.PenguinCarried = 0f;
+        l.PenguinPos = l.PenguinDir > 0 ? inset : n - 1 - inset;
+    }
+
+    void RunPenguin(Ledge l, float dt)
+    {
+        int n = l.H.Length;
+        if(n == 0)
+            return;
+
+        if(l.PenguinState == 0)
+        {
+            if(!AutoPenguin)
+                return;
+
+            // Time for a visit once the part of the drift that is in view is deep enough on average.
+            float total = 0f;
+            int open = 0;
+            for(int k = 0; k < n; k++)
+            {
+                if(!l.Covered[k])
+                {
+                    total += l.H[k];
+                    open++;
+                }
+            }
+
+            if(open >= n * 0.6f && total / open >= PenguinAt * l.MaxH)
+                StartPenguin(l);
+
+            return;
+        }
+
+        int dir = l.PenguinDir;
+        float body = PenguinArt.SlideWidth * PenguinArt.Size * Scale;
+        l.PenguinT += dt;
+
+        switch(l.PenguinState)
+        {
+            case PenguinRising:
+                if(l.PenguinT >= PenguinRiseTime)
+                    NextPenguinStage(l, PenguinWaddling);
+                break;
+
+            case PenguinWaddling:
+                l.PenguinPos += dir * 38f * Scale * dt;
+                if(l.PenguinT >= PenguinWaddleTime)
+                {
+                    // Flop forward: from here on the position is the tip of its nose.
+                    l.PenguinPos += dir * body / 2f;
+                    NextPenguinStage(l, PenguinSliding);
+                }
+                break;
+
+            case PenguinSliding:
+                float end = dir > 0 ? n - 1 - 14f * Scale : 14f * Scale;
+                l.PenguinPos += dir * 230f * Scale * dt;
+                bool arrived = dir > 0 ? l.PenguinPos >= end : l.PenguinPos <= end;
+                if(arrived)
+                    l.PenguinPos = end;
+
+                PushSnow(l, body, arrived);
+                if(arrived)
+                {
+                    l.PenguinPos -= dir * body / 2f;
+                    NextPenguinStage(l, PenguinShaking);
+                }
+                break;
+
+            case PenguinShaking:
+                if(l.PenguinT >= PenguinShakeTime)
+                    NextPenguinStage(l, PenguinLeaving);
+                break;
+
+            default:
+                if(l.PenguinT >= PenguinRiseTime)
+                {
+                    // Gone. The next visit runs the other way.
+                    l.PenguinState = 0;
+                    l.PenguinDir = -dir;
+                }
+                break;
+        }
+
+        l.PenguinPos = Math.Clamp(l.PenguinPos, 0f, n - 1);
+    }
+
+    static void NextPenguinStage(Ledge l, int stage)
+    {
+        l.PenguinState = stage;
+        l.PenguinT = 0f;
+    }
+
+    // The sliding penguin scoops up the snow under it, pushes a small heap along in front, and flings
+    // whatever will not fit off the window. At the far end the heap goes over the edge.
+    void PushSnow(Ledge l, float body, bool atEnd)
+    {
+        int n = l.H.Length;
+        int dir = l.PenguinDir;
+        int front = (int)l.PenguinPos;
+        int tail = front - dir * (int)body;
+        float residue = 1f * Scale;
+        float flake = 9f * Scale * Scale;
+
+        int from = Math.Max(0, Math.Min(front, tail));
+        int to = Math.Min(n - 1, Math.Max(front, tail));
+        for(int k = from; k <= to; k++)
+        {
+            if(l.H[k] > residue)
+            {
+                l.PenguinCarried += l.H[k] - residue;
+                l.H[k] = residue;
+            }
+        }
+
+        if(atEnd)
+        {
+            // Everything still ahead of it, plus what it is carrying, goes over the end of the window.
+            for(int k = front + dir; k >= 0 && k < n; k += dir)
+            {
+                l.PenguinCarried += l.H[k];
+                l.H[k] = 0f;
+            }
+        }
+        else
+            l.PenguinCarried = BuildHeap(l, front, dir, (int)(40f * Scale), 14f * Scale, l.PenguinCarried);
+
+        // Flung snow falls in front of this window and can settle on one underneath.
+        int limit = atEnd ? 60 : 6;
+        float x = l.Left + l.PenguinPos;
+        bool hidden = l.Covered[Math.Clamp(front, 0, n - 1)];
+        for(int i = 0; i < limit && l.PenguinCarried >= flake; i++)
+        {
+            l.PenguinCarried -= flake;
+            if(!hidden)
+            {
+                // While sliding, the snow sprays up behind it like a wake, leaving the penguin itself in view.
+                // At the end of the run it goes forward, over the edge of the window.
+                if(atEnd)
+                    AddLoose(x + dir * Rand(0f, 10f) * Scale, l.Top - Rand(3f, 15f) * Scale, dir * Rand(40f, 170f) * Scale, -Rand(50f, 170f) * Scale, true, 0.15f, l.Hwnd);
+                else
+                    AddLoose(x - dir * body * Rand(0.5f, 1.1f), l.Top - Rand(3f, 12f) * Scale, -dir * Rand(10f, 90f) * Scale, -Rand(60f, 190f) * Scale, true, 0.15f, l.Hwnd);
+            }
+        }
+
+        if(atEnd || l.PenguinCarried > 60f * flake)
+            l.PenguinCarried = atEnd ? 0f : 60f * flake;
+
+        l.Active = 40;
     }
 
     // ---------------------------------------------------------------- windows

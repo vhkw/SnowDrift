@@ -18,6 +18,10 @@ internal sealed unsafe class Overlay : Form
     uint[] _shade = new uint[1];
     uint[] _plow = Array.Empty<uint>();
     int _plowW, _plowH;
+    uint[] _penguinStand = Array.Empty<uint>();
+    uint[] _penguinSlide = Array.Empty<uint>();
+    int _standW, _standH, _slideW, _slideH;
+    float _scale = 1f;
     readonly List<Rectangle> _dirty = new();
 
     public Overlay()
@@ -123,6 +127,9 @@ internal sealed unsafe class Overlay : Form
         }
 
         _plow = PlowArt.Build(scale, out _plowW, out _plowH);
+        _penguinStand = PenguinArt.BuildStanding(scale, out _standW, out _standH);
+        _penguinSlide = PenguinArt.BuildSliding(scale, out _slideW, out _slideH);
+        _scale = scale;
 
         // Drifts are white at the surface and very slightly blue-grey deeper down, which gives them some body.
         int depth = Math.Max(8, (int)(60f * scale));
@@ -177,6 +184,87 @@ internal sealed unsafe class Overlay : Form
         }
     }
 
+    // The penguin on top of a window, in whichever pose its current stage calls for.
+    void DrawPenguin(Ledge l)
+    {
+        int n = l.H.Length;
+        if(n == 0)
+            return;
+
+        int dir = l.PenguinDir;
+        float t = l.PenguinT;
+
+        if(l.PenguinState == Simulation.PenguinSliding)
+        {
+            // On its belly, nose at the penguin's position, lying on the scraped ledge.
+            int nose = l.Left + (int)l.PenguinPos;
+            Blit(_penguinSlide, _slideW, _slideH, dir > 0 ? nose - _slideW : nose, l.Top - _slideH, dir < 0, l, int.MaxValue);
+            return;
+        }
+
+        // Standing on the surface of the snow, sunk in a little.
+        float surface = l.Top - l.H[Math.Clamp((int)l.PenguinPos, 0, n - 1)] + 1.5f * _scale;
+        float centre = l.Left + l.PenguinPos;
+        float bottom = surface;
+        int cutOff = int.MaxValue;
+        float progress = Math.Clamp(t / Simulation.PenguinRiseTime, 0f, 1f);
+
+        if(l.PenguinState == Simulation.PenguinRising)
+        {
+            // Rises out of the snow: drawn lower at first, with the part below the surface cut off.
+            bottom += (1f - progress) * _standH;
+            cutOff = (int)surface;
+        }
+        else if(l.PenguinState == Simulation.PenguinLeaving)
+        {
+            bottom += progress * _standH;
+            cutOff = (int)surface;
+        }
+        else if(l.PenguinState == Simulation.PenguinWaddling)
+            centre += MathF.Sin(t * 16f) * 1.3f * _scale;
+        else
+            centre += MathF.Sin(t * 45f) * 1.6f * _scale;
+
+        Blit(_penguinStand, _standW, _standH, (int)centre - _standW / 2, (int)bottom - _standH, dir < 0, l, cutOff);
+    }
+
+    // Draws a picture onto the overlay, optionally mirrored. It is kept within the ledge's own window,
+    // hidden where another window is in front, and cut off below the given row.
+    void Blit(uint[] sprite, int w, int h, int x0, int y0, bool mirror, Ledge l, int cutOff)
+    {
+        _dirty.Add(new Rectangle(x0, y0, w, h));
+
+        for(int y = 0; y < h; y++)
+        {
+            int py = y0 + y;
+            if((uint)py >= (uint)_h || py >= cutOff)
+                continue;
+
+            for(int x = 0; x < w; x++)
+            {
+                int px = x0 + x;
+                if(px < l.Left || px >= l.Right || (uint)px >= (uint)_w || l.Covered[px - l.Left])
+                    continue;
+
+                uint s = sprite[y * w + (mirror ? w - 1 - x : x)];
+                uint a = s >> 24;
+                if(a == 0)
+                    continue;
+
+                uint* p = _px + (nint)py * _w + px;
+                uint d = *p;
+                uint inv = 255u - a;
+                uint sr = ((s >> 16) & 0xFF) * a / 255u;
+                uint sg = ((s >> 8) & 0xFF) * a / 255u;
+                uint sb = (s & 0xFF) * a / 255u;
+                *p = ((a + (d >> 24) * inv / 255u) << 24)
+                    | ((sr + ((d >> 16) & 0xFF) * inv / 255u) << 16)
+                    | ((sg + ((d >> 8) & 0xFF) * inv / 255u) << 8)
+                    | (sb + (d & 0xFF) * inv / 255u);
+            }
+        }
+    }
+
     public void Render(Simulation sim, List<Rectangle> hidden)
     {
         if(_px == null)
@@ -195,8 +283,13 @@ internal sealed unsafe class Overlay : Form
 
         foreach(Ledge l in sim.Ledges)
         {
-            if(l.PlowActive && !IsHidden(hidden, (l.Left + l.Right) / 2, l.Top - 1))
+            if(IsHidden(hidden, (l.Left + l.Right) / 2, l.Top - 1))
+                continue;
+
+            if(l.PlowActive)
                 DrawPlow(l);
+            if(l.PenguinState != 0)
+                DrawPenguin(l);
         }
 
         for(int i = 0; i < sim.FlakeCount; i++)

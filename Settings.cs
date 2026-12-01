@@ -12,6 +12,7 @@ internal sealed class Settings
     public bool SnowOnWindows { get; set; } = true;
     public bool AutoPlow { get; set; } = true;
     public int PlowAt { get; set; } = 1;
+    public bool AutoPenguin { get; set; } = true;
     public bool HideOnFullScreen { get; set; } = true;
     public bool AutoUpdateCheck { get; set; } = true;
 
@@ -61,6 +62,7 @@ internal sealed class Settings
         SnowOnWindows = fresh.SnowOnWindows;
         AutoPlow = fresh.AutoPlow;
         PlowAt = fresh.PlowAt;
+        AutoPenguin = fresh.AutoPenguin;
         HideOnFullScreen = fresh.HideOnFullScreen;
         AutoUpdateCheck = fresh.AutoUpdateCheck;
     }

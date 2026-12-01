@@ -184,6 +184,7 @@ internal sealed class SnowApp : ApplicationContext
 
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Send the snowplow", null, (s, e) => _sim.SendPlows());
+        menu.Items.Add("Send the penguins", null, (s, e) => _sim.SendPenguins());
         menu.Items.Add("Clear settled snow", null, (s, e) => _sim.ClearSnow());
 
         // If the app file has been moved since this was switched on, point Windows at where it is now.
@@ -282,6 +283,7 @@ internal sealed class SnowApp : ApplicationContext
         _sim.SnowOnWindows = _settings.SnowOnWindows;
         _sim.SetDepthScale(_settings.DriftDepth == 0 ? 0.6f : _settings.DriftDepth == 2 ? 1.6f : 1f);
         _sim.AutoPlow = _settings.AutoPlow;
+        _sim.AutoPenguin = _settings.AutoPenguin;
         _sim.PlowAt = _settings.PlowAt == 0 ? 0.25f : _settings.PlowAt == 2 ? 0.6f : 0.4f;
 
         for(int i = 0; i < 3; i++)
