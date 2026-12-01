@@ -144,6 +144,8 @@ internal sealed class Simulation
     public const int PenguinGettingUp = 6;  // gets back on its feet at the far end
     public const int PenguinSpreading = 7;  // throws its flippers wide
     public const int PenguinFalling = 8;    // topples over backwards and vanishes in a puff of snow
+    public const int PenguinWindingUp = 9;  // the other ending: crouches down, gathering itself
+    public const int PenguinFlipping = 10;  // leaps, somersaults and dives head first into the snow
     public const float PenguinRiseTime = 0.45f;
     public const float PenguinDiveTime = 0.42f;
     public const float PenguinCrouchShare = 0.25f;  // share of the dive spent crouching before it leaves the ground
@@ -152,6 +154,9 @@ internal sealed class Simulation
     public const float PenguinTopSpeed = 270f;      // pixels per second at 100% scaling
     public const float PenguinFallTime = 0.75f;
     public const float PenguinFallHold = 0.45f;     // share of the fall spent tipping over before it sinks from view
+    public const float PenguinWindUpTime = 0.3f;
+    public const float PenguinFlipAir = 0.72f;      // seconds from leaving the ground to coming back down to it
+    public const float PenguinFlipTime = 0.92f;     // the whole leap, including going under
     const float PenguinWaddleTime = 0.7f;
     const float PenguinRunway = 560f;       // shortest clear stretch of window top worth a visit, in pixels at 100% scaling
     const float PenguinAt = 0.5f;           // a penguin comes when a window's drift averages this share of its maximum
@@ -898,8 +903,10 @@ internal sealed class Simulation
                 break;
 
             case PenguinGettingUp:
+                // It finishes one of two ways, picked at random: flippers wide and over backwards,
+                // or a leap and a somersault into a head-first dive.
                 if(l.PenguinT >= PenguinGetUpTime)
-                    NextPenguinStage(l, PenguinSpreading);
+                    NextPenguinStage(l, _rng.Next(2) == 0 ? PenguinSpreading : PenguinWindingUp);
                 break;
 
             case PenguinSpreading:
@@ -907,22 +914,28 @@ internal sealed class Simulation
                     NextPenguinStage(l, PenguinFalling);
                 break;
 
-            default:
+            case PenguinFalling:
                 // The snow flies up from the moment its back hits, so the splash covers it as it sinks,
                 // instead of it fading away first and the puff coming afterwards.
-                int at = Math.Clamp((int)l.PenguinPos, 0, n - 1);
-                if(l.PenguinT >= PenguinFallTime * PenguinFallHold && !l.Covered[at])
-                {
-                    for(int i = 0; i < 5; i++)
-                        AddLoose(l.Left + l.PenguinPos - dir * Rand(-6f, 24f) * Scale, l.Top - Rand(0f, 12f) * Scale, Rand(-120f, 120f) * Scale, -Rand(70f, 260f) * Scale, true, 0.15f, l.Hwnd);
-                }
+                if(l.PenguinT >= PenguinFallTime * PenguinFallHold)
+                    Splash(l, 5);
 
                 if(l.PenguinT >= PenguinFallTime)
-                {
-                    // Gone. The next visit runs the other way.
-                    l.PenguinState = 0;
-                    l.PenguinDir = -dir;
-                }
+                    EndPenguinVisit(l);
+                break;
+
+            case PenguinWindingUp:
+                if(l.PenguinT >= PenguinWindUpTime)
+                    NextPenguinStage(l, PenguinFlipping);
+                break;
+
+            default:
+                // Snow flies from the moment its head goes in, and more as the rest of it follows.
+                if(l.PenguinT >= 0.62f)
+                    Splash(l, 8);
+
+                if(l.PenguinT >= PenguinFlipTime)
+                    EndPenguinVisit(l);
                 break;
         }
 
@@ -975,6 +988,24 @@ internal sealed class Simulation
         float distance = l.PenguinSpeed * dt;
         l.PenguinPos += l.PenguinDir * distance;
         l.PenguinPhase += MathF.Tau * distance / (stride * PenguinArt.Size * Scale);
+    }
+
+    // Gone. The next visit runs the other way.
+    static void EndPenguinVisit(Ledge l)
+    {
+        l.PenguinState = 0;
+        l.PenguinDir = -l.PenguinDir;
+    }
+
+    // Throws up a few flakes of snow around the penguin, unless another window is hiding it.
+    void Splash(Ledge l, int flakes)
+    {
+        int at = Math.Clamp((int)l.PenguinPos, 0, l.H.Length - 1);
+        if(l.Covered[at])
+            return;
+
+        for(int i = 0; i < flakes; i++)
+            AddLoose(l.Left + l.PenguinPos - l.PenguinDir * Rand(-6f, 24f) * Scale, l.Top - Rand(0f, 12f) * Scale, Rand(-120f, 120f) * Scale, -Rand(70f, 260f) * Scale, true, 0.15f, l.Hwnd);
     }
 
     static void NextPenguinStage(Ledge l, int stage)

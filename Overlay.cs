@@ -186,21 +186,34 @@ internal sealed unsafe class Overlay : Form
         if(state == Simulation.PenguinSliding)
             column -= dir * PenguinArt.SlideWidth * dots * 0.6f;
 
-        // What it is standing or lying on: the top of the snow while on its feet, the bare ledge once it
-        // has scraped the snow away, and a glide from one down to the other during the leap.
-        float surface = l.Top - l.H[Math.Clamp((int)column, 0, n - 1)] + 1.5f * _scale;
-        float ground = surface;
+        // How deep the snow is just in front of it.
+        int ahead = Math.Clamp((int)(column + dir * 10f * _scale), 0, n - 1);
+        int here = Math.Clamp((int)column, 0, n - 1);
+        float depth = 0f;
+        for(int k = Math.Min(here, ahead); k <= Math.Max(here, ahead); k++)
+            depth += l.H[k];
+
+        depth /= Math.Abs(ahead - here) + 1;
+
+        // On its feet it wades: it sinks into the snow, though never by more than a third of its height,
+        // so that its legs disappear but the rest of it can still be seen. Once it has scraped the snow
+        // away it is on the bare top of the window, and the leap glides from one down to the other.
+        float sunk = MathF.Min(depth, PenguinArt.Height * dots * 0.33f);
+        float standing = l.Top - depth + sunk;
+        float ground = standing;
         if(state == Simulation.PenguinSliding || state == Simulation.PenguinGettingUp)
             ground = l.Top;
         else if(state == Simulation.PenguinDiving)
         {
             float along = Math.Clamp(l.PenguinT / Simulation.PenguinDiveTime, 0f, 1f);
             float flight = Math.Max(0f, (along - Simulation.PenguinCrouchShare) / (1f - Simulation.PenguinCrouchShare));
-            ground = surface + (l.Top - surface) * flight * flight;
+            ground = standing + (l.Top - standing) * flight * flight;
         }
 
-        // Rising out of the snow and sinking back into it, the part below the surface is not drawn.
-        int cutOff = state == Simulation.PenguinRising || state == Simulation.PenguinFalling ? (int)surface : int.MaxValue;
+        // Nothing is ever drawn below the top of the window, which is how it comes up from behind the
+        // window and goes back down behind it. The snow itself is drawn afterwards, over the penguin,
+        // which is what hides the part of it that is standing in the drift.
+        int cutOff = l.Top;
         float originX = l.Left + column;
         float originY = ground + rig.Sink * PenguinArt.Height * dots;
         bool flip = dir < 0;
@@ -319,8 +332,14 @@ internal sealed unsafe class Overlay : Form
 
         foreach(Ledge l in sim.Ledges)
         {
-            if(!IsHidden(hidden, (l.Left + l.Right) / 2, l.Top - 1))
-                DrawLedge(l);
+            if(IsHidden(hidden, (l.Left + l.Right) / 2, l.Top - 1))
+                continue;
+
+            // A penguin goes down before the snow of its own window, so that the drift is in front of it.
+            if(l.PenguinState != 0)
+                DrawPenguin(l);
+
+            DrawLedge(l);
         }
 
         foreach(Ledge l in sim.Ledges)
@@ -330,8 +349,6 @@ internal sealed unsafe class Overlay : Form
 
             if(l.PlowActive)
                 DrawPlow(l);
-            if(l.PenguinState != 0)
-                DrawPenguin(l);
         }
 
         for(int i = 0; i < sim.FlakeCount; i++)
@@ -438,11 +455,20 @@ internal sealed unsafe class Overlay : Form
             }
 
             // The top pixel is drawn partly see-through to match the fractional height, which keeps
-            // the surface of the drift smooth instead of stepped.
+            // the surface of the drift smooth instead of stepped. It is blended over whatever is already
+            // there, which may be a penguin standing in the snow.
             int yEdge = yTop - 1;
             uint a = (uint)((h - full) * 255f);
             if(a > 4 && (uint)yEdge < (uint)_h)
-                _px[(nint)yEdge * _w + x] = (a << 24) | (a << 16) | (a << 8) | a;
+            {
+                uint* edge = _px + (nint)yEdge * _w + x;
+                uint under = *edge;
+                uint inv = 255u - a;
+                *edge = ((a + (under >> 24) * inv / 255u) << 24)
+                    | ((a + ((under >> 16) & 0xFF) * inv / 255u) << 16)
+                    | ((a + ((under >> 8) & 0xFF) * inv / 255u) << 8)
+                    | (a + (under & 0xFF) * inv / 255u);
+            }
         }
     }
 

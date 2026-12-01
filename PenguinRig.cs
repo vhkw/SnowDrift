@@ -91,7 +91,7 @@ internal sealed class PenguinRig
         float lean = 0f, stance = 1f, tall = 1f, head = 0f, level = 0.7f, near = 16f, far = 12f, attach = 0f;
         float stride = 0f, lift = 0f, bob = 0f, swing = 0f, rockWalk = 0f, rockRun = 0f;
         float paddle = 0f, windmill = 0f, wobble = 0f, flutter = 0f, wag = 0f, wagFast = 0f;
-        float air = 0f, sink = 0f, shake = 0f;
+        float air = 0f, sink = 0f, shake = 0f, spin = 0f;
         bool eyesShut = false;
 
         switch(stage)
@@ -143,8 +143,8 @@ internal sealed class PenguinRig
                 {
                     // Gathers itself: down on its haunches, flippers drawn back.
                     lean = 22f;
-                    stance = 0.76f;
-                    tall = 0.86f;
+                    stance = 0.92f;
+                    tall = 0.84f;
                     near = 50f;
                     far = 44f;
                     stride = 1.2f;
@@ -203,7 +203,7 @@ internal sealed class PenguinRig
                 break;
             }
 
-            default:
+            case Simulation.PenguinFalling:
             {
                 // Over it goes, slowly at first, flippers windmilling, and down out of sight.
                 float along = Math.Clamp(t / Simulation.PenguinFallTime, 0f, 1f);
@@ -220,6 +220,45 @@ internal sealed class PenguinRig
                 eyesShut = tipping > 0.55f;
                 break;
             }
+
+            case Simulation.PenguinWindingUp:
+                // Sinks down on its haunches with its flippers drawn back, ready to spring. The head
+                // stops trying to stay level, since it is about to go round with the body.
+                lean = 8f;
+                tall = 0.8f;
+                near = 62f;
+                far = 54f;
+                head = -6f;
+                level = 0f;
+                break;
+
+            default:
+            {
+                // The leap: up it goes, tucked into a ball for one and a half turns, then it straightens
+                // out, flippers stretched ahead of it, and goes in head first. It rises and falls the
+                // way anything thrown does, and keeps on falling once it reaches the snow.
+                air = 111f * t - 154.5f * t * t;
+                float turning = Math.Clamp(t / Simulation.PenguinFlipAir, 0f, 1f);
+                spin = 540f * MathF.Pow(turning, 1.15f);
+                level = 0f;
+                attach = 1f;
+                if(turning < 0.68f)
+                {
+                    tall = t < 0.08f ? 1.12f : 0.9f;
+                    near = 72f;
+                    far = 62f;
+                    head = 18f;
+                }
+                else
+                {
+                    tall = 1.08f;
+                    near = 168f;
+                    far = -168f;
+                }
+
+                eyesShut = turning > 0.8f;
+                break;
+            }
         }
 
         // ---- let the springs chase the targets. The body and head are firm, the flippers loose so they
@@ -227,7 +266,15 @@ internal sealed class PenguinRig
         // keep up with the fall, while getting back up is a slower heave.
         bool falling = stage == Simulation.PenguinFalling;
         bool rising = stage == Simulation.PenguinGettingUp || stage == Simulation.PenguinSpreading;
-        _lean.Step(lean, falling ? 520f : rising ? 140f : 230f, falling ? 40f : rising ? 20f : 23f, dt);
+        if(stage == Simulation.PenguinFlipping)
+        {
+            // A somersault is too quick for a spring to follow, so the body is simply put where it should be.
+            _lean.Speed = dt > 0f ? (spin - _lean.Value) / dt : 0f;
+            _lean.Value = spin;
+        }
+        else
+            _lean.Step(lean, falling ? 520f : rising ? 140f : 230f, falling ? 40f : rising ? 20f : 23f, dt);
+
         _stance.Step(stance, 300f, 28f, dt);
         _tall.Step(tall, 260f, 14f, dt);
         _level.Step(level, 120f, 22f, dt);
@@ -269,7 +316,7 @@ internal sealed class PenguinRig
 
         // ---- head: it tries to stay level whatever the body is doing, nods a touch with each step,
         // and shakes the snow off when it first pops up
-        Head = _head.Value - Lean * _level.Value + 2.5f * MathF.Min(1f, _bob.Value) * MathF.Sin(2f * phase + 0.6f) + shake;
+        Head = _head.Value - Math.Clamp(Lean * _level.Value, -90f, 90f) + 2.5f * MathF.Min(1f, _bob.Value) * MathF.Sin(2f * phase + 0.6f) + shake;
 
         // ---- flippers: they swing against each other with the steps, paddle in turn when sliding and
         // windmill when it loses its balance. They also trail behind when the body turns quickly and lift
