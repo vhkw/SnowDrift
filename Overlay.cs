@@ -258,10 +258,13 @@ internal sealed unsafe class Overlay : Form
         }
         else
         {
-            // Topples backwards and sinks behind the top of the window, as if into a heap of snow.
+            // Topples backwards in full view first. Only once it is nearly flat does it sink behind the top
+            // of the window, by which time the snow it throws up is already in the air around it.
             float progress = Math.Clamp(t / Simulation.PenguinFallTime, 0f, 0.999f);
-            frame = PenguinArt.FallStart + (int)(progress * PenguinArt.FallFrames);
-            ground = surface + progress * progress * _poseH * 0.8f;
+            float tipping = Math.Clamp(progress / Simulation.PenguinFallHold, 0f, 0.999f);
+            float sinking = Math.Clamp((progress - Simulation.PenguinFallHold) / (1f - Simulation.PenguinFallHold), 0f, 1f);
+            frame = PenguinArt.FallStart + (int)(tipping * PenguinArt.FallFrames);
+            ground = surface + sinking * sinking * _poseH * 0.85f;
             cutOff = (int)surface;
         }
 

@@ -144,7 +144,8 @@ internal sealed class Simulation
     public const int PenguinFalling = 8;    // topples over backwards and vanishes in a puff of snow
     public const float PenguinRiseTime = 0.45f;
     public const float PenguinDiveTime = 0.3f;
-    public const float PenguinFallTime = 0.6f;
+    public const float PenguinFallTime = 0.75f;
+    public const float PenguinFallHold = 0.45f;     // share of the fall spent tipping over before it sinks from view
     const float PenguinWaddleTime = 0.7f;
     const float PenguinSpreadTime = 0.5f;
     const float PenguinTopSpeed = 270f;     // pixels per second at 100% scaling
@@ -684,7 +685,20 @@ internal sealed class Simulation
         l.Active = 40;
     }
 
-    // Builds the biggest wedge-shaped heap ahead of a pusher (the plow's blade or the penguin) that the
+    // The outline of a heap of pushed snow. "along" runs from 0 at the pusher to 1 at the far tip.
+    // It is a rounded mound that banks up just ahead of the pusher and rolls off steeply at the front,
+    // with lumps that shift as it travels, so it reads as loose snow being shoved and not a solid ramp.
+    float HeapShape(float along, int column)
+    {
+        float mound = MathF.Pow(MathF.Cos(along * MathF.PI / 2f), 0.7f);
+        float bank = 0.84f + 0.16f * MathF.Sin(MathF.Min(1f, along / 0.45f) * MathF.PI);
+        float t = (float)_time;
+        float lumps = 1f + 0.16f * MathF.Sin(column * 0.31f / Scale + t * 7f) + 0.09f * MathF.Sin(column * 0.83f / Scale - t * 11f);
+
+        return mound * bank * lumps;
+    }
+
+    // Builds the biggest heap ahead of a pusher (the plow's blade or the penguin) that the
     // snow it is carrying allows, up to the given height. Returns how much snow is left over.
     float BuildHeap(Ledge l, int front, int dir, int reach, float mound, float carried)
     {
@@ -713,7 +727,7 @@ internal sealed class Simulation
             if(k < 0 || k >= l.H.Length)
                 break;
 
-            float target = height * (1f - j / length);
+            float target = height * HeapShape(j / length, k);
             if(l.H[k] < target)
             {
                 needed += target - l.H[k];
@@ -857,16 +871,18 @@ internal sealed class Simulation
                 break;
 
             default:
+                // The snow flies up from the moment its back hits, so the splash covers it as it sinks,
+                // instead of it fading away first and the puff coming afterwards.
+                int at = Math.Clamp((int)l.PenguinPos, 0, n - 1);
+                if(l.PenguinT >= PenguinFallTime * PenguinFallHold && !l.Covered[at])
+                {
+                    for(int i = 0; i < 5; i++)
+                        AddLoose(l.Left + l.PenguinPos - dir * Rand(-6f, 24f) * Scale, l.Top - Rand(0f, 12f) * Scale, Rand(-120f, 120f) * Scale, -Rand(70f, 260f) * Scale, true, 0.15f, l.Hwnd);
+                }
+
                 if(l.PenguinT >= PenguinFallTime)
                 {
-                    // It lands out of sight with a puff of snow. The next visit runs the other way.
-                    int at = Math.Clamp((int)l.PenguinPos, 0, n - 1);
-                    if(!l.Covered[at])
-                    {
-                        for(int i = 0; i < 26; i++)
-                            AddLoose(l.Left + l.PenguinPos - dir * Rand(0f, 16f) * Scale, l.Top - Rand(0f, 6f) * Scale, Rand(-100f, 100f) * Scale, -Rand(90f, 240f) * Scale, true, 0.15f, l.Hwnd);
-                    }
-
+                    // Gone. The next visit runs the other way.
                     l.PenguinState = 0;
                     l.PenguinDir = -dir;
                 }
@@ -958,7 +974,16 @@ internal sealed class Simulation
             }
         }
         else
-            l.PenguinCarried = BuildHeap(l, front, dir, (int)(40f * Scale), 14f * Scale, l.PenguinCarried);
+        {
+            l.PenguinCarried = BuildHeap(l, front, dir, (int)(44f * Scale), 15f * Scale, l.PenguinCarried);
+
+            // Loose snow tumbles off the front of the heap and is run over again.
+            if(l.PenguinCarried >= flake && Rand() < 0.6f)
+            {
+                l.PenguinCarried -= flake;
+                AddLoose(l.Left + front + dir * Rand(8f, 40f) * Scale, l.Top - Rand(6f, 16f) * Scale, dir * Rand(60f, 190f) * Scale, -Rand(30f, 110f) * Scale, true, 0.05f);
+            }
+        }
 
         // Flung snow falls in front of this window and can settle on one underneath.
         int limit = atEnd ? 60 : 6;
