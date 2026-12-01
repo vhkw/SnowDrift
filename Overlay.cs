@@ -157,10 +157,12 @@ internal sealed unsafe class Overlay : Form
         for(int i = 0; i < PlowArt.Frames; i++)
         {
             float turn = i / (float)PlowArt.Frames;
-            _plow[i] = PlowArt.Build(scale, out _plowW, out _plowH, false, turn);
-            _plowLeft[i] = PlowArt.Build(scale, out _plowW, out _plowH, true, turn);
-            _plowLit[i] = PlowArt.Build(scale, out _plowW, out _plowH, false, turn, true);
-            _plowLeftLit[i] = PlowArt.Build(scale, out _plowW, out _plowH, true, turn, true);
+
+            // The first picture facing each way is painted in full; the rest reuse everything but its wheels and light.
+            _plow[i] = PlowArt.Build(scale, out _plowW, out _plowH, false, turn, false, i == 0 ? null : _plow[0]);
+            _plowLeft[i] = PlowArt.Build(scale, out _plowW, out _plowH, true, turn, false, i == 0 ? null : _plowLeft[0]);
+            _plowLit[i] = PlowArt.Build(scale, out _plowW, out _plowH, false, turn, true, _plow[0]);
+            _plowLeftLit[i] = PlowArt.Build(scale, out _plowW, out _plowH, true, turn, true, _plowLeft[0]);
         }
         _penguin = PenguinArt.Build(scale);
         _scraperPart = ScraperArt.Build(scale * ScraperSizes[_scraperStep]);
@@ -178,7 +180,7 @@ internal sealed unsafe class Overlay : Form
 
         // The wheels turn with the distance covered, as rolling wheels do. They are shown turning at half
         // their true rate: at full speed the spokes pass too quickly for the eye and seem to stand still.
-        float spokes = l.PlowX * l.PlowDir / (5.2f * _scale) * 0.5f * 5f / MathF.Tau;
+        float spokes = l.PlowX * l.PlowDir / (5.7f * _scale) * 0.5f * 5f / MathF.Tau;
         int frame = (int)((spokes - MathF.Floor(spokes)) * PlowArt.Frames) % PlowArt.Frames;
 
         // The warning light flashes a little over twice a second.
