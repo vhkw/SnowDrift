@@ -148,7 +148,7 @@ internal sealed unsafe class Overlay : Form
 
         _plow = PlowArt.Build(scale, out _plowW, out _plowH);
         _penguin = PenguinArt.Build(scale);
-        _scraperPart = ScraperArt.Build(scale);
+        _scraperPart = ScraperArt.Build(scale * ScraperSizes[_scraperStep]);
         _shards = ShardArt.Build(scale);
         _hint = HintArt.Build(scale, out _hintW, out _hintH);
         _scale = scale;
@@ -584,7 +584,7 @@ internal sealed unsafe class Overlay : Form
 
             if(_scraping)
             {
-                int came = _frost.Scrape(_scrapeFrom.X, _scrapeFrom.Y, e.X, e.Y, ScraperArt.BladeHalf * ScraperArt.Size * _scale, _stroke, out Rectangle touched);
+                int came = _frost.Scrape(_scrapeFrom.X, _scrapeFrom.Y, e.X, e.Y, BladeHalf, _stroke, out Rectangle touched);
                 if(!touched.IsEmpty)
                     _dirty.Add(touched);
 
@@ -617,7 +617,7 @@ internal sealed unsafe class Overlay : Form
         at = Pointer;
         pushX = _pushX;
         pushY = _pushY;
-        half = ScraperArt.BladeHalf * ScraperArt.Size * _scale;
+        half = BladeHalf;
         speed = _pushSpeed;
         _pushSpeed *= 0.9f;     // with no fresh movement, it is taken to be slowing to a stop
 
@@ -632,7 +632,54 @@ internal sealed unsafe class Overlay : Form
     void DrawShard(ref Flake f)
     {
         float glint = 0.55f + 0.45f * MathF.Abs(MathF.Cos(f.Turn * 0.0122f + f.Phase));
-        BlitPart(_shards[f.Shape - 1], f.X, f.Y, f.Turn, 1f, 1f, false, null, int.MaxValue, glint * f.Alpha / 255f);
+
+        // No two are alike: each has its own size and proportions, and half are mirror images.
+        // (These are worked out from a number each piece keeps for its whole life, so they never change mid-fall.)
+        float size = 0.6f + 0.75f * Frac(f.Phase * 7.31f);
+        float squash = 0.7f + 0.6f * Frac(f.Phase * 3.17f);
+        BlitPart(_shards[f.Shape - 1], f.X, f.Y, f.Turn, size, size * squash, Frac(f.Phase * 11.9f) < 0.5f, null, int.MaxValue, glint * f.Alpha / 255f);
+    }
+
+    static float Frac(float value)
+    {
+        return value - MathF.Floor(value);
+    }
+
+    // The scraper comes in five sizes. Turning the mouse wheel on a frozen screen steps through them,
+    // and the app is told so that it can remember the choice.
+    static readonly float[] ScraperSizes = { 0.7f, 1f, 1.45f, 2f, 2.7f };
+    public const int ScraperSizeCount = 5;
+    int _scraperStep = 1;
+    public event Action<int>? ScraperResized;
+
+    float BladeHalf => ScraperArt.BladeHalf * ScraperArt.Size * ScraperSizes[_scraperStep] * _scale;
+
+    public void SetScraperSize(int step)
+    {
+        step = Math.Clamp(step, 0, ScraperSizeCount - 1);
+        if(step == _scraperStep)
+            return;
+
+        _scraperStep = step;
+        if(_scale > 0f)
+            _scraperPart = ScraperArt.Build(_scale * ScraperSizes[step]);
+    }
+
+    // Makes the scraper one size bigger (+1) or smaller (-1).
+    public void ResizeScraper(int by)
+    {
+        int before = _scraperStep;
+        SetScraperSize(_scraperStep + by);
+        if(_scraperStep != before)
+            ScraperResized?.Invoke(_scraperStep);
+    }
+
+    protected override void OnMouseWheel(MouseEventArgs e)
+    {
+        if(_frost != null && _frost.Target > 0f && e.Delta != 0)
+            ResizeScraper(e.Delta > 0 ? 1 : -1);
+
+        base.OnMouseWheel(e);
     }
 
     // The reminder at the bottom of each frozen monitor. It comes in as the frost finishes arriving.
@@ -680,7 +727,7 @@ internal sealed unsafe class Overlay : Form
     void DrawScraper()
     {
         float x = Pointer.X, y = Pointer.Y;
-        float half = ScraperArt.BladeHalf * ScraperArt.Size * _scale;
+        float half = BladeHalf;
         float nx = -_pushY, ny = _pushX;
 
         // Pressed against the glass and moving, it judders a little, the way a real scraper chatters on ice.

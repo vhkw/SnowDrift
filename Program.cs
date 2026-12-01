@@ -109,6 +109,8 @@ internal sealed class SnowApp : ApplicationContext
 
     public SnowApp()
     {
+        _overlay.SetScraperSize(_settings.ScraperSize);
+        _overlay.ScraperResized += OnScraperResized;
         _overlay.Show();
         ApplySettings();
         Configure();
@@ -169,6 +171,15 @@ internal sealed class SnowApp : ApplicationContext
         return hash.ToHashCode();
     }
 
+    bool _sizeKeyHeld;
+
+    // The scraper's size is remembered, like any other setting.
+    void OnScraperResized(int step)
+    {
+        _settings.ScraperSize = step;
+        _settings.Save();
+    }
+
     void OnTick(object? sender, EventArgs e)
     {
         double now = _clock.Elapsed.TotalSeconds;
@@ -202,6 +213,14 @@ internal sealed class SnowApp : ApplicationContext
         // works whichever program the keyboard happens to belong to at that moment.
         if(_freezeItem.Checked && (Native.GetAsyncKeyState(Native.VK_ESCAPE) & 0x8000) != 0)
             _freezeItem.Checked = false;
+
+        // The up and down arrow keys make the scraper bigger and smaller, one size per press. (The mouse
+        // wheel does the same; that is handled by the overlay itself.)
+        bool up = (Native.GetAsyncKeyState(Native.VK_UP) & 0x8000) != 0, down = (Native.GetAsyncKeyState(Native.VK_DOWN) & 0x8000) != 0;
+        if(_freezeItem.Checked && up != down && !_sizeKeyHeld)
+            _overlay.ResizeScraper(up ? 1 : -1);
+
+        _sizeKeyHeld = up || down;
 
         // Whatever frost has been scraped off since the last frame falls away as shavings.
         _overlay.Pointer = pointer;

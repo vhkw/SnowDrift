@@ -19,7 +19,7 @@ internal struct Flake
     public byte Alpha;      // how opaque the flake is
     public bool Lands;      // false = falls in front of windows and only settles on the floor
     public IntPtr Skip;     // the window this flake fell off, which it will not settle back onto
-    public byte Shape;      // 0 = a round flake; 1, 2, 3 = a shaving of ice (sliver, curl, chip) that tumbles as it falls
+    public byte Shape;      // 0 = a round flake; 1 and up = a shaving of ice (one of the pictures in ShardArt) that tumbles as it falls
     public float Turn;      // how far a shaving has turned, in degrees
     public float TurnRate;  // how fast it is turning, in degrees per second
     public bool Ice;        // true = a chip of ice, drawn blue-grey so it shows against white frost
@@ -767,11 +767,16 @@ internal sealed class Simulation
     public void Shavings(float x, float y, int count, float dirX, float dirY, float half, float speed)
     {
         float nx = -dirY, ny = dirX;
+
+        // Ice does not come off evenly. At any moment most of it is breaking away from one patch of the
+        // blade, and that patch wanders about as the scraper moves.
+        float now = (float)_time;
+        float patch = MathF.Sin(now * 2.3f) * 0.6f + MathF.Sin(now * 5.9f + 1.7f) * 0.3f;
         for(int i = 0; i < count && FlakeCount < MaxFlakes; i++)
         {
-            // Where along the edge it comes off, and a direction fanned out a little either side of straight ahead.
-            float side = Rand(-1f, 1f);
-            float fan = Rand(-0.6f, 0.6f) + side * 0.25f;
+            // Where along the edge it comes off, and a direction fanned out either side of straight ahead.
+            float side = Rand() < 0.65f ? Math.Clamp(patch + Rand(-0.3f, 0.3f), -1f, 1f) : Rand(-1f, 1f);
+            float fan = Rand(-0.75f, 0.75f) + side * 0.3f + patch * 0.25f;
             float cos = MathF.Cos(fan), sin = MathF.Sin(fan);
             float outX = dirX * cos - dirY * sin, outY = dirX * sin + dirY * cos;
             float kind = Rand();
@@ -802,7 +807,7 @@ internal sealed class Simulation
                 f.Vy = outY * fling - Rand(20f, 110f) * Scale;
                 f.Term = (chip ? Rand(380f, 520f) : Rand(190f, 330f)) * Scale;
                 f.Sway = chip ? 0.15f : 1.3f;
-                f.Shape = (byte)(chip ? 3 : _rng.Next(1, 3));
+                f.Shape = (byte)(chip ? _rng.Next(ShardArt.Shavings + 1, ShardArt.Shavings + 3) : _rng.Next(1, ShardArt.Shavings + 1));
                 f.Turn = Rand(0f, 360f);
                 f.TurnRate = (chip ? Rand(420f, 900f) : Rand(160f, 560f)) * (Rand() < 0.5f ? -1f : 1f);
                 f.Sprite = (byte)(chip ? 5 : 3);     // how much it adds to the pile when it lands

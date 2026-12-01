@@ -13,6 +13,7 @@ internal sealed class Settings
     public bool AutoPlow { get; set; } = true;
     public int PlowAt { get; set; } = 1;
     public bool AutoPenguin { get; set; } = true;
+    public int ScraperSize { get; set; } = 1;      // 0 (smallest) to 4 (biggest)
     public bool HideOnFullScreen { get; set; } = true;
     public bool AutoUpdateCheck { get; set; } = true;
 
@@ -35,6 +36,7 @@ internal sealed class Settings
         settings.Wind = Math.Clamp(settings.Wind, 0, 2);
         settings.DriftDepth = Math.Clamp(settings.DriftDepth, 0, 2);
         settings.PlowAt = Math.Clamp(settings.PlowAt, 0, 2);
+        settings.ScraperSize = Math.Clamp(settings.ScraperSize, 0, 4);
 
         return settings;
     }
@@ -63,6 +65,7 @@ internal sealed class Settings
         AutoPlow = fresh.AutoPlow;
         PlowAt = fresh.PlowAt;
         AutoPenguin = fresh.AutoPenguin;
+        ScraperSize = fresh.ScraperSize;
         HideOnFullScreen = fresh.HideOnFullScreen;
         AutoUpdateCheck = fresh.AutoUpdateCheck;
     }

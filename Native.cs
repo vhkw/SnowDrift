@@ -109,6 +109,8 @@ internal static unsafe class Native
     public static extern short GetAsyncKeyState(int vKey);
 
     public const int VK_ESCAPE = 0x1B;
+    public const int VK_UP = 0x26;
+    public const int VK_DOWN = 0x28;
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     public static extern int GetClassNameW(IntPtr hWnd, char* lpClassName, int nMaxCount);

@@ -14,7 +14,7 @@ Keep `SnowDrift.exe` somewhere ordinary such as Documents, Desktop or Downloads,
 
 ## Freeze the screen
 
-"Freeze the screen" in the tray menu frosts every monitor over completely, creeping in from the edges, like a frozen windscreen. The pointer turns into an ice scraper. Hold the left mouse button down and drag to scrape the frost off; shavings of ice tumble down and pile up along the bottom of the screen. A reminder at the bottom of the screen reads "Press esc to exit", and pressing Esc clears the frost.
+"Freeze the screen" in the tray menu frosts every monitor over completely, creeping in from the edges, like a frozen windscreen. The pointer turns into an ice scraper. Hold the left mouse button down and drag to scrape the frost off; shavings of ice tumble down and pile up along the bottom of the screen. Turn the mouse wheel, or press the up and down arrow keys, to make the scraper bigger or smaller; the size is remembered. A reminder at the bottom of the screen reads "Press esc to exit", and pressing Esc clears the frost.
 
 While the screen is frozen the frost takes the mouse, so nothing underneath can be clicked, including the taskbar and the tray menu. Esc is the way out. The screen cannot be frozen while the snow is paused.
 
