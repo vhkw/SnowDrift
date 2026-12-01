@@ -11,7 +11,8 @@ internal sealed class Frost
 {
     public readonly byte[] Thickness;               // decides the colour: low = thin bluish ice, 255 = thick white frost
     public readonly byte[] Left;                    // 255 = untouched, 0 = scraped clean
-    public readonly uint[] Shade = new uint[256];   // the colour drawn for each thickness, at its present stage of growth
+    public readonly byte[] Order;                   // when the frost reaches each point as it spreads: 0 = first, 255 = last
+    public readonly uint[] Shade = new uint[65536]; // the colour drawn for each (order, thickness) pair, at the present stage of growth or melting
     public float Target = 1f;                       // 1 = freeze over, 0 = thaw
 
     readonly int _w, _h;
@@ -21,7 +22,7 @@ internal sealed class Frost
     float _waited;
 
     // How long the frost takes to cover the screen.
-    public float GrowSeconds = 2f;
+    public float GrowSeconds = 3f;
 
     public bool Gone => Target <= 0f && _grown <= 0f;
     public float Grown => MathF.Max(0f, _grown);    // 0 = none yet, 1 = fully frozen over
@@ -34,6 +35,7 @@ internal sealed class Frost
         _scale = scale;
         Thickness = new byte[width * height];
         Left = new byte[width * height];
+        Order = new byte[width * height];
         Array.Fill(Left, (byte)255);
 
         Random rng = new Random();
@@ -62,6 +64,7 @@ internal sealed class Frost
             // The crystals are drawn first, into a picture of their own, one monitor at a time.
             int sw = x1 - x0, sh = y1 - y0;
             float[] crystals = Crystals(sw, sh, scale, rng);
+            float middle = Math.Min(sw, sh) / 2f;   // how far the middle of this monitor is from its nearest edge
 
             for(int y = y0; y < y1; y++)
             {
@@ -87,6 +90,13 @@ internal sealed class Frost
                     float haze = 0.30f + 0.30f * border + 0.20f * (blotch - 0.5f);
                     float value = haze + 0.6f * crystals[crystalRow + x] + 0.07f * grain;
                     Thickness[row + x] = (byte)(Math.Clamp(value, 0.06f, 1f) * 255f);
+
+                    // Frost starts at the cold edges of the glass and works inward, but not as a straight
+                    // line: it runs ahead in some patches and lags in others, and the crystals' arms
+                    // reach out in front of the haze that fills in behind them.
+                    float inward = Math.Min(Math.Min(x - s.Left, s.Right - 1 - x), edgeY) / middle;
+                    float when = 0.72f * inward + 0.36f * (blotch - 0.5f) + 0.14f - 0.26f * crystals[crystalRow + x] + 0.05f * grain;
+                    Order[row + x] = (byte)(Math.Clamp(when, 0f, 1f) * 255f);
                 }
             }
         }
@@ -114,8 +124,15 @@ internal sealed class Frost
 
         _waited = 0f;
 
-        // Freezing over normally takes about two seconds; thawing is a little quicker.
-        float step = Target > _grown ? dt / GrowSeconds : -dt / 1.3f;
+        // The moment it turns from growing to melting is remembered, since the melt works on whatever was there.
+        bool melting = Target < _grown;
+        if(melting && !_melting)
+            _meltFrom = MathF.Max(_grown, 0.001f);
+
+        _melting = melting;
+
+        // Freezing over normally takes about three seconds, and melting a little less.
+        float step = melting ? -dt * _meltFrom / 2.4f : dt / GrowSeconds;
         float next = Math.Clamp(_grown + step, 0f, 1f);
         if(Target > _grown ? next > Target : next < Target)
             next = Target;
@@ -130,34 +147,58 @@ internal sealed class Frost
         SetGrown(Target);
     }
 
-    // Works out the colour for each thickness at the given stage (0 = none yet, 1 = fully frozen).
-    // The thickest frost shows first, and since the frost is thickest around the edges of the screen,
-    // it creeps in from the edges toward the middle. Once it has arrived it is completely solid: thin
-    // frost is a pale blue-grey like ice, thick frost and the crystals are white.
+    bool _melting;
+    float _meltFrom = 1f;
+
+    // Works out the colour for every combination of "when the frost gets here" and "how thick it is
+    // here", for the present moment. Painting the screen is then a matter of looking each point up.
+    //
+    // Growing: at each point the fine crystals appear first, thin and glassy, then the haze fills in
+    // around them and the whole turns white as it thickens.
+    // Melting: it goes from the middle of the glass outward, the thin haze first and the thick crystals
+    // and the cold rim last, turning glassy and wet-looking as it thins.
     void SetGrown(float grown)
     {
         _grown = grown;
-        for(int m = 0; m < 256; m++)
+
+        // While melting, the frost is whatever had grown when the melt began, less what has gone since.
+        float peak = _melting ? _meltFrom : grown;
+        float melted = _melting && _meltFrom > 0f ? 1f - grown / _meltFrom : 0f;
+
+        for(int o = 0; o < 256; o++)
         {
-            float thick = m / 255f;
-            float reveal = Smooth(Math.Clamp((grown * 1.3f - (1f - thick)) / 0.3f, 0f, 1f));
-            uint a = (uint)(reveal * 255f);
+            float when = o / 255f;
+            float since = peak * 1.6f - when;       // how long the frost has been at this point
 
-            float white = Math.Clamp((thick - 0.12f) / 0.7f, 0f, 1f);
-            uint r = (uint)(168f + 86f * white), g = (uint)(196f + 59f * white), b = (uint)(224f + 31f * white);
+            for(int m = 0; m < 256; m++)
+            {
+                float thick = m / 255f;
+                float crystal = Math.Clamp((thick - 0.42f) / 0.3f, 0f, 1f);
+                float fine = Smooth(Math.Clamp(since / 0.09f, 0f, 1f));
+                float haze = Smooth(Math.Clamp((since - 0.14f) / 0.3f, 0f, 1f));
+                float reveal = haze + (fine - haze) * crystal;
+                float body = 0.45f + 0.55f * haze;  // new ice is thin and bluish; it whitens as it builds
 
-            // Stored already multiplied by its transparency.
-            Shade[m] = (a << 24) | ((r * a / 255u) << 16) | ((g * a / 255u) << 8) | (b * a / 255u);
+                if(melted > 0f)
+                {
+                    float gone = Smooth(Math.Clamp((melted * 1.45f - (1f - when) * 0.62f - thick * 0.36f) / 0.34f, 0f, 1f));
+                    reveal *= 1f - gone;
+                    body *= 1f - 0.7f * gone;
+                }
+
+                uint a = (uint)(reveal * 255f);
+                float white = Math.Clamp((thick - 0.12f) / 0.7f, 0f, 1f) * body;
+                uint r = (uint)(168f + 86f * white), g = (uint)(196f + 59f * white), b = (uint)(224f + 31f * white);
+
+                // Stored already multiplied by its transparency.
+                Shade[(o << 8) | m] = (a << 24) | ((r * a / 255u) << 16) | ((g * a / 255u) << 8) | (b * a / 255u);
+            }
         }
     }
 
-    // The colour to draw at one pixel: the frost's colour there, thinned by however much has been scraped
-    // off. A scraped-clean pixel is kept the faintest trace short of see-through, because Windows passes
-    // mouse clicks straight through any pixel that is completely see-through, and the scraping has to go
-    // on working over the cleared patches.
     public uint Pixel(int i)
     {
-        uint shade = Shade[Thickness[i]];
+        uint shade = Shade[(Order[i] << 8) | Thickness[i]];
         uint left = Left[i];
         if(left == 255u)
             return shade;
