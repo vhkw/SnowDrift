@@ -95,6 +95,7 @@ internal sealed class Ledge
     public float PenguinPhase;                   // where it is in its step, so the feet keep pace with the ground
     public int PenguinFrom, PenguinTo;           // the stretch of the ledge it has to itself, first and last column
     public PenguinRig Rig = new();      // where each piece of the penguin puppet is right now
+    public double PenguinNext;                   // along the bottom of a monitor: the earliest the next penguin may come unasked
     public ShakeDetector ShakeX, ShakeY;
 
     // Snowplow. Only floors have one.
@@ -246,11 +247,38 @@ internal sealed class Simulation
     // Sends a penguin across the top of every window straight away.
     public void SendPenguins()
     {
+        bool any = false;
         foreach(Ledge l in Ledges)
         {
             if(!l.IsFloor)
+            {
+                StartPenguin(l);
+                any |= l.PenguinState != 0;
+            }
+        }
+
+        // With no window top to run along (every window filling its screen, say), they come out along
+        // the bottom of each monitor instead.
+        if(any)
+            return;
+
+        foreach(Ledge l in Ledges)
+        {
+            if(l.IsFloor)
                 StartPenguin(l);
         }
+    }
+
+    // Whether any window has a top a penguin could use.
+    bool WindowTopFree()
+    {
+        return Ledges.Exists(l => !l.IsFloor && FindRunway(l, out _, out _));
+    }
+
+    // Whether something else is already busy on this stretch of snow.
+    bool Occupied(Ledge l)
+    {
+        return l.PlowActive || (IguanaState != 0 && IguanaFloor == l) || Fighters.Exists(f => f.L == l);
     }
 
     // Sends a snowplow across the bottom of every monitor straight away.
@@ -278,10 +306,12 @@ internal sealed class Simulation
 
         foreach(Ledge l in Ledges)
         {
+            // Window tops get penguins. The drift along the bottom of a monitor gets the snowplow, and
+            // penguins too when there is no window top for them to use.
             if(l.IsFloor)
                 RunPlow(l, dt);
-            else
-                RunPenguin(l, dt);
+
+            RunPenguin(l, dt);
         }
 
         RunIguana(dt);
@@ -341,6 +371,17 @@ internal sealed class Simulation
             AddFighter(tops[0], 0.1f);
             AddFighter(tops[0], 0.9f);
         }
+        else
+        {
+            // No window top to stand on: they square up along the bottom of a monitor instead.
+            List<Ledge> floors = Ledges.FindAll(l => l.IsFloor && l.PenguinState == 0 && !Occupied(l) && l.Width >= (int)(380f * Scale));
+            floors.Sort((a, b) => b.Width.CompareTo(a.Width));
+            if(floors.Count > 0)
+            {
+                AddFighter(floors[0], 0.24f);
+                AddFighter(floors[0], 0.76f);
+            }
+        }
 
         if(Fighters.Count != 2 || Fighters[0].Pos < 0 || Fighters[1].Pos < 0)
         {
@@ -388,7 +429,16 @@ internal sealed class Simulation
     void FighterMiddle(Fighter f, out float x, out float y)
     {
         x = f.L.Left + f.Pos;
-        y = f.L.Top - 13f * PenguinArt.Size * Scale;
+        y = FighterFeet(f) - 13f * PenguinArt.Size * Scale;
+    }
+
+    // How high a fighter's feet are. In deep snow it stands up in the drift, sunk in by no more than a
+    // third of its height, exactly as the overlay draws it.
+    float FighterFeet(Fighter f)
+    {
+        float depth = f.L.H[Math.Clamp((int)f.Pos, 0, f.L.H.Length - 1)];
+
+        return f.L.Top - depth + MathF.Min(depth, PenguinArt.Height * PenguinArt.Size * Scale * 0.33f);
     }
 
     void RunFight(float dt)
@@ -499,7 +549,7 @@ internal sealed class Simulation
         float dots = PenguinArt.Size * Scale;
         FighterMiddle(Fighters[target], out float tx, out float ty);
         float x = from.L.Left + from.Pos + from.Dir * 7f * dots;
-        float y = from.L.Top - 21f * dots;
+        float y = FighterFeet(from) - 21f * dots;
 
         float off = Rand() < 0.66f ? Rand(-4f, 4f) * dots : (Rand() < 0.5f ? -1f : 1f) * Rand(16f, 44f) * dots;
         tx += from.Dir * off;
@@ -1330,7 +1380,8 @@ internal sealed class Simulation
 
     void StartPlow(Ledge l)
     {
-        if(l.PlowActive)
+        // The plow waits for any penguins on its stretch to finish first.
+        if(l.PlowActive || l.PenguinState != 0 || Fighters.Exists(f => f.L == l))
             return;
 
         l.PlowActive = true;
@@ -1544,7 +1595,7 @@ internal sealed class Simulation
 
     void StartPenguin(Ledge l)
     {
-        if(l.PenguinState != 0 || Fighters.Exists(f => f.L == l) || !FindRunway(l, out int from, out int to))
+        if(l.PenguinState != 0 || Occupied(l) || !FindRunway(l, out int from, out int to))
             return;
 
         float inset = 22f * Scale;
@@ -1599,6 +1650,27 @@ internal sealed class Simulation
         {
             if(!AutoPenguin || !FindRunway(l, out int from, out int to))
                 return;
+
+            // Along the bottom of a monitor a penguin only turns up when there is no window top free,
+            // and then only every few minutes. It clears most of the drift as it goes, much as the
+            // snowplow would, so it comes when the drift is about half as deep as the plow waits for.
+            if(l.IsFloor)
+            {
+                if(_time < l.PenguinNext || Occupied(l) || WindowTopFree())
+                    return;
+
+                float deep = 0f;
+                foreach(float h in l.H)
+                    deep += h;
+
+                if(deep / l.Width >= 0.45f * PlowAt * l.MaxH)
+                {
+                    l.PenguinNext = _time + Rand(240f, 480f);
+                    StartPenguin(l);
+                }
+
+                return;
+            }
 
             // Time for a visit once the drift along the runway is deep enough on average.
             float total = 0f;
