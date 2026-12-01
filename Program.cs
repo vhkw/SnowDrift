@@ -196,7 +196,7 @@ internal sealed class SnowApp : ApplicationContext
             return;
         }
 
-        float wait = _settings.IdleWait == 0 ? 120f : _settings.IdleWait == 2 ? 900f : 300f;
+        float wait = _settings.IdleMinutes * 60f;
         if(_settings.FreezeWhenIdle && !_freezeItem.Checked && _fullScreen.Count == 0 && idle >= wait)
         {
             _idleFrost = true;

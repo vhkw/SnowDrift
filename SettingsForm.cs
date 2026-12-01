@@ -11,7 +11,9 @@ internal sealed class SettingsForm : Form
     readonly TrackBar _wind = NewSlider();
     readonly TrackBar _depth = NewSlider();
     readonly TrackBar _plowAt = NewSlider();
-    readonly TrackBar _idleWait = NewSlider();
+    // How long the computer must be left alone before the frost starts, picked from a list.
+    static readonly int[] IdleChoices = { 1, 2, 5, 10, 15, 30 };
+    readonly ComboBox _idleAfter = new ComboBox();
     readonly CheckBox _freezeIdle = NewCheck("Frost the screen over when the computer is left idle");
     readonly CheckBox _onWindows = NewCheck("Let snow settle on top of windows");
     readonly CheckBox _autoPlow = NewCheck("Send the snowplow automatically");
@@ -65,7 +67,14 @@ internal sealed class SettingsForm : Form
 
         AddHeading(table, "Frost");
         AddWide(table, _freezeIdle);
-        AddSlider(table, "Start after", _idleWait, "2 min", "15 min");
+        _idleAfter.DropDownStyle = ComboBoxStyle.DropDownList;
+        _idleAfter.Width = 150;
+        _idleAfter.Margin = new Padding(4, 4, 4, 0);
+        foreach(int minutes in IdleChoices)
+            _idleAfter.Items.Add(minutes == 1 ? "1 minute" : minutes + " minutes");
+
+        table.Controls.Add(NewLabel("Start frosting after", new Padding(14, 7, 16, 0)));
+        table.Controls.Add(_idleAfter);
 
         AddHeading(table, "General");
         AddWide(table, _hideFullScreen);
@@ -103,7 +112,7 @@ internal sealed class SettingsForm : Form
         _wind.ValueChanged += OnChanged;
         _depth.ValueChanged += OnChanged;
         _plowAt.ValueChanged += OnChanged;
-        _idleWait.ValueChanged += OnChanged;
+        _idleAfter.SelectedIndexChanged += OnChanged;
         _freezeIdle.CheckedChanged += OnChanged;
         _onWindows.CheckedChanged += OnChanged;
         _autoPlow.CheckedChanged += OnChanged;
@@ -121,9 +130,9 @@ internal sealed class SettingsForm : Form
         _wind.Value = _settings.Wind;
         _depth.Value = _settings.DriftDepth;
         _plowAt.Value = _settings.PlowAt;
-        _idleWait.Value = _settings.IdleWait;
+        _idleAfter.SelectedIndex = Math.Max(0, Array.IndexOf(IdleChoices, _settings.IdleMinutes));
         _freezeIdle.Checked = _settings.FreezeWhenIdle;
-        _idleWait.Enabled = _settings.FreezeWhenIdle;
+        _idleAfter.Enabled = _settings.FreezeWhenIdle;
         _onWindows.Checked = _settings.SnowOnWindows;
         _autoPlow.Checked = _settings.AutoPlow;
         _autoPenguin.Checked = _settings.AutoPenguin;
@@ -143,9 +152,9 @@ internal sealed class SettingsForm : Form
         _settings.Wind = _wind.Value;
         _settings.DriftDepth = _depth.Value;
         _settings.PlowAt = _plowAt.Value;
-        _settings.IdleWait = _idleWait.Value;
+        _settings.IdleMinutes = IdleChoices[Math.Max(0, _idleAfter.SelectedIndex)];
         _settings.FreezeWhenIdle = _freezeIdle.Checked;
-        _idleWait.Enabled = _settings.FreezeWhenIdle;
+        _idleAfter.Enabled = _settings.FreezeWhenIdle;
         _settings.SnowOnWindows = _onWindows.Checked;
         _settings.AutoPlow = _autoPlow.Checked;
         _settings.AutoPenguin = _autoPenguin.Checked;
