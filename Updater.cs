@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Net.Http;
+using System.Text.Json;
 
 namespace SnowDrift;
 
@@ -20,17 +21,70 @@ internal static class Updater
         }
     }
 
+    // Finds the newest release by asking GitHub two different ways at once and taking the newer answer.
+    // GitHub can go on giving out the previous answer for a short while after a release is posted, and
+    // its two services do not always catch up at the same moment, so asking both makes it much less
+    // likely that a new release is missed. Returns null if neither could be reached.
+    public static async Task<Version?> GetLatestAsync()
+    {
+        Task<Version?> fromPage = LatestFromReleasePage();
+        Task<Version?> fromService = LatestFromService();
+        Version? a = null, b = null;
+
+        try
+        {
+            a = await fromPage;
+        }
+        catch(Exception)
+        {
+        }
+
+        try
+        {
+            b = await fromService;
+        }
+        catch(Exception)
+        {
+        }
+
+        if(a == null || b == null)
+            return a ?? b;
+
+        return a > b ? a : b;
+    }
+
     // GitHub answers ".../releases/latest" by pointing the browser at ".../releases/tag/v1.0.2".
     // Reading where it points gives the newest version number without downloading anything.
-    public static async Task<Version?> GetLatestAsync()
+    static async Task<Version?> LatestFromReleasePage()
     {
         HttpClientHandler handler = new HttpClientHandler();
         handler.AllowAutoRedirect = false;
 
         using HttpClient client = NewClient(handler, 15);
-        using HttpResponseMessage response = await client.GetAsync(Releases + "/latest", HttpCompletionOption.ResponseHeadersRead);
+        using HttpResponseMessage response = await client.GetAsync(Releases + "/latest" + Fresh(), HttpCompletionOption.ResponseHeadersRead);
 
         return ParseTag(response.Headers.Location?.ToString());
+    }
+
+    // GitHub also has a service for programs, which describes the newest release as a small block of text
+    // that includes its tag, such as "v1.0.2".
+    static async Task<Version?> LatestFromService()
+    {
+        using HttpClient client = NewClient(new HttpClientHandler(), 15);
+        client.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
+
+        string text = await client.GetStringAsync("https://api.github.com/repos/vhkw/SnowDrift/releases/latest" + Fresh());
+        using JsonDocument document = JsonDocument.Parse(text);
+        string? tag = document.RootElement.GetProperty("tag_name").GetString();
+
+        return tag != null && Version.TryParse(tag.TrimStart('v'), out Version? version) ? version : null;
+    }
+
+    // A different ending for the address every time, so that nothing along the way can hand back an
+    // answer it saved from an earlier request.
+    static string Fresh()
+    {
+        return "?nocache=" + DateTime.UtcNow.Ticks;
     }
 
     public static Version? ParseTag(string? location)
@@ -130,6 +184,7 @@ internal static class Updater
         HttpClient client = new HttpClient(handler, true);
         client.Timeout = TimeSpan.FromSeconds(timeoutSeconds);
         client.DefaultRequestHeaders.UserAgent.ParseAdd("SnowDrift");
+        client.DefaultRequestHeaders.CacheControl = new System.Net.Http.Headers.CacheControlHeaderValue { NoCache = true };
 
         return client;
     }
