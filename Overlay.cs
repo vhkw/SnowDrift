@@ -15,7 +15,6 @@ internal sealed unsafe class Overlay : Form
     int _w, _h;
     Point _origin;
     readonly Sprite[] _sprites = new Sprite[Simulation.SpriteCount];
-    uint[] _shade = new uint[1];
     uint[] _plow = Array.Empty<uint>();
     int _plowW, _plowH;
     uint[] _penguinStand = Array.Empty<uint>();
@@ -132,18 +131,6 @@ internal sealed unsafe class Overlay : Form
         _penguinSlide = PenguinArt.BuildSliding(scale, out _slideW, out _slideH);
         _penguinPoses = PenguinArt.BuildPoses(scale, out _poseW, out _poseH);
         _scale = scale;
-
-        // Drifts are white at the surface and very slightly blue-grey deeper down, which gives them some body.
-        int depth = Math.Max(8, (int)(60f * scale));
-        _shade = new uint[depth];
-        for(int i = 0; i < depth; i++)
-        {
-            float t = i / (float)(depth - 1);
-            uint r = (uint)(255f - 34f * t);
-            uint g = (uint)(255f - 22f * t);
-            uint b = (uint)(255f - 6f * t);
-            _shade[i] = 0xFF000000u | (r << 16) | (g << 8) | b;
-        }
     }
 
     // The snowplow truck, drawn standing on its floor with its blade at the plow's position.
@@ -391,6 +378,11 @@ internal sealed unsafe class Overlay : Form
             new Span<uint>(_px + (nint)y * _w + x0, x1 - x0).Clear();
     }
 
+    // The three layers of a drift, oldest at the bottom: pale blue, a lighter blue, then fresh white on top.
+    const uint BaseSnow = 0xFFBCCEEC;
+    const uint MiddleSnow = 0xFFDCE6F7;
+    const uint FreshSnow = 0xFFFCFDFF;
+
     void DrawLedge(Ledge l)
     {
         int tallest = (int)l.MaxH + 2;
@@ -398,7 +390,6 @@ internal sealed unsafe class Overlay : Form
 
         float[] heights = l.H;
         bool[] covered = l.Covered;
-        int last = _shade.Length - 1;
 
         for(int k = 0; k < heights.Length; k++)
         {
@@ -410,10 +401,32 @@ internal sealed unsafe class Overlay : Form
             if((uint)x >= (uint)_w)
                 continue;
 
+            // Where one layer gives way to the next, measured up from the ledge. The boundaries wander
+            // gently from column to column, so the layers look settled and not ruled with a pen.
+            float c = k / _scale;
+            float first = h * (0.30f + 0.07f * MathF.Sin(c * 0.021f + 1.3f) + 0.04f * MathF.Sin(c * 0.067f));
+            float second = h * (0.62f + 0.08f * MathF.Sin(c * 0.017f + 4.1f) + 0.04f * MathF.Sin(c * 0.051f + 2f));
+
             int full = (int)h;
             int yTop = l.Top - full;
             for(int y = Math.Max(0, yTop); y < l.Top && y < _h; y++)
-                _px[(nint)y * _w + x] = _shade[Math.Min(y - yTop, last)];
+            {
+                // How far this pixel's middle is above the ledge.
+                float up = l.Top - y - 0.5f;
+                uint colour;
+                if(up < first - 0.5f)
+                    colour = BaseSnow;
+                else if(up < first + 0.5f)
+                    colour = Mix(BaseSnow, MiddleSnow, up - first + 0.5f);
+                else if(up < second - 0.5f)
+                    colour = MiddleSnow;
+                else if(up < second + 0.5f)
+                    colour = Mix(MiddleSnow, FreshSnow, up - second + 0.5f);
+                else
+                    colour = FreshSnow;
+
+                _px[(nint)y * _w + x] = colour;
+            }
 
             // The top pixel is drawn partly see-through to match the fractional height, which keeps
             // the surface of the drift smooth instead of stepped.
@@ -422,6 +435,16 @@ internal sealed unsafe class Overlay : Form
             if(a > 4 && (uint)yEdge < (uint)_h)
                 _px[(nint)yEdge * _w + x] = (a << 24) | (a << 16) | (a << 8) | a;
         }
+    }
+
+    // A colour part of the way from one solid colour to another (0 = all "from", 1 = all "to").
+    static uint Mix(uint from, uint to, float amount)
+    {
+        uint r = (uint)(((from >> 16) & 0xFF) + (((to >> 16) & 0xFF) - (float)((from >> 16) & 0xFF)) * amount);
+        uint g = (uint)(((from >> 8) & 0xFF) + (((to >> 8) & 0xFF) - (float)((from >> 8) & 0xFF)) * amount);
+        uint b = (uint)((from & 0xFF) + ((to & 0xFF) - (float)(from & 0xFF)) * amount);
+
+        return 0xFF000000u | (r << 16) | (g << 8) | b;
     }
 
     void DrawFlake(ref Flake f)
