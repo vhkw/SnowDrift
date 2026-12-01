@@ -600,6 +600,7 @@ internal sealed class Simulation
     public bool IguanaBlink;
 
     float _iguanaT, _iguanaVy, _iguanaStride, _iguanaGround, _iguanaBlinkIn = 2f, _iguanaBlinkLeft;
+    bool _iguanaFleeing;    // the snowplow is after it
     Spring _igLean, _igHead, _igRise, _igTall, _igFlail, _igGait, _igSplay;
     readonly Spring[] _igTail = new Spring[3];
     double _nextIguana = -1;
@@ -626,6 +627,18 @@ internal sealed class Simulation
 
         IguanaFloor = floor;
         IguanaX = floor.Left + Rand(0.2f, 0.8f) * floor.Width;
+        _iguanaFleeing = false;
+
+        // If the snowplow is out, it comes down well ahead of it, not on top of it or under its wheels.
+        for(int tries = 0; tries < 12 && floor.PlowActive; tries++)
+        {
+            float gap = (IguanaX - floor.PlowX) * floor.PlowDir;
+            if(gap > 260f * Scale || gap < -(PlowArt.Width + 60f) * Scale)
+                break;
+
+            IguanaX = floor.Left + Rand(0.1f, 0.9f) * floor.Width;
+        }
+
         IguanaY = top - 30f * Scale;
         IguanaDir = Rand() < 0.5f ? -1 : 1;
         IguanaWide = 1f;
@@ -653,7 +666,7 @@ internal sealed class Simulation
     float IguanaSurface(Ledge floor, bool onTop = false)
     {
         int n = floor.H.Length;
-        int reach = (int)((onTop ? 12f : 7f) * IguanaDots);
+        int reach = (int)((onTop ? 9f : 7f) * IguanaDots);
         int middle = (int)(IguanaX - floor.Left);
         float sum = 0f, highest = 0f;
         int count = 0;
@@ -707,6 +720,31 @@ internal sealed class Simulation
         _iguanaT += dt;
         float t = _iguanaT;
         float dots = IguanaDots;
+
+        // The snowplow. If it is bearing down on the iguana, the iguana notices: whatever it was doing, it
+        // takes off ahead of the blade as fast as it can go, turning round first if it was heading that way.
+        float plowGap = float.MaxValue;
+        if(floor.PlowActive)
+            plowGap = (IguanaX - floor.PlowX) * floor.PlowDir;
+
+        bool chased = plowGap > -PlowArt.Width * Scale && plowGap < 300f * Scale;
+        if(chased && IguanaState != IguanaFalling)
+        {
+            if(IguanaState != IguanaRunning)
+            {
+                NextIguanaStage(IguanaRunning);
+                t = 0f;
+            }
+
+            if(IguanaDir != floor.PlowDir)
+            {
+                // A startled hop as it spins round.
+                IguanaDir = floor.PlowDir;
+                _igRise.Speed += 16f;
+            }
+
+            _iguanaFleeing = true;
+        }
 
         // What each joint is aiming for at this stage.
         float lean = 0f, head = 0f, rise = 6.3f, flail = 0f, gait = 0f, splay = 0f, tailUp = -5f;
@@ -767,12 +805,13 @@ internal sealed class Simulation
 
             default:
                 // Off it trots, body swaying, until it is off the edge of the screen.
-                float speed = MathF.Min(170f, 50f + t * 210f) * Scale;
+                // Fleeing, it runs flat out with its head up, well clear of the plow's own speed.
+                float speed = (_iguanaFleeing ? MathF.Min(290f, 150f + t * 420f) : MathF.Min(170f, 50f + t * 210f)) * Scale;
                 IguanaX += IguanaDir * speed * dt;
                 _iguanaStride += speed * dt / (11f * dots);
                 gait = 1f;
                 lean = 2.2f * MathF.Sin(_iguanaStride * MathF.Tau * 2f);
-                head = 4f * MathF.Sin(_iguanaStride * MathF.Tau + 1.2f);
+                head = 4f * MathF.Sin(_iguanaStride * MathF.Tau + 1.2f) - (_iguanaFleeing ? 14f : 0f);
                 rise = 6.3f + 0.35f * MathF.Abs(MathF.Sin(_iguanaStride * MathF.Tau));
                 if(Rand() < 12f * dt)
                     AddLoose(IguanaX - IguanaDir * Rand(4f, 16f) * dots, IguanaY + Rand(1f, 3f) * dots, -IguanaDir * Rand(20f, 90f) * Scale, -Rand(40f, 120f) * Scale, true, 0.2f);
