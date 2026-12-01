@@ -8,13 +8,13 @@ Falling snow for the Windows desktop. Snow settles on the tops of open windows a
 - Double-click it. Nothing else needs installing.
 - The first time, Windows shows a blue "Windows protected your PC" box because the file is not digitally signed. Click "More info", then "Run anyway".
 
-A snowflake icon appears in the system tray (the row of small icons by the clock). Right-click it to pause, change the amount of snow, send the snowplow, clear settled snow, switch on "Start with Windows", check for updates, or exit. Hovering over the icon shows the version number.
+A snowflake icon appears in the system tray (the row of small icons by the clock). Click it to pause, change the amount of snow, send the snowplow, clear settled snow, switch on "Start with Windows", check for updates, or exit. Hovering over the icon shows the version number.
 
 Keep `SnowDrift.exe` somewhere ordinary such as Documents, Desktop or Downloads, not inside Program Files, so that it can update itself.
 
 ## Updates
 
-SnowDrift looks for a newer release a few seconds after it starts and then once a day. When it finds one, a notification appears by the clock and the tray menu item "Check for updates" changes to "Install update" with the version number. Clicking it downloads the new `SnowDrift.exe`, swaps it in for the old one and restarts the app. Nothing is installed without that click.
+SnowDrift looks for a newer release a few seconds after it starts and then once a day. When it finds one, a notification appears by the clock and the tray menu item "Check for updates" changes to "Install update" with the version number. Clicking "Check for updates" keeps the menu open and shows the answer in the same spot. Clicking it downloads the new `SnowDrift.exe`, swaps it in for the old one and restarts the app. Nothing is installed without that click.
 
 Version 1.0.1 has no updater. Replace it once by hand with a newer `SnowDrift.exe`.
 

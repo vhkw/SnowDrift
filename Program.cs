@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Drawing.Drawing2D;
+using System.Reflection;
 using Microsoft.Win32;
 
 namespace SnowDrift;
@@ -40,6 +41,7 @@ internal sealed class SnowApp : ApplicationContext
     readonly WindowTracker _tracker = new();
     readonly Simulation _sim = new();
     readonly NotifyIcon _tray = new();
+    readonly ContextMenuStrip _menu = new();
     readonly System.Windows.Forms.Timer _timer = new();
     readonly Stopwatch _clock = Stopwatch.StartNew();
     readonly List<Rectangle> _fullScreen = new();
@@ -144,7 +146,7 @@ internal sealed class SnowApp : ApplicationContext
 
     void BuildTray()
     {
-        ContextMenuStrip menu = new ContextMenuStrip();
+        ContextMenuStrip menu = _menu;
 
         ToolStripMenuItem pause = new ToolStripMenuItem("Pause snow");
         pause.CheckOnClick = true;
@@ -191,7 +193,40 @@ internal sealed class SnowApp : ApplicationContext
         _tray.Icon = MakeIcon();
         _tray.Text = version == null ? "SnowDrift" : "SnowDrift " + version.ToString(3);
         _tray.ContextMenuStrip = menu;
+        _tray.MouseClick += OnTrayClick;
         _tray.Visible = true;
+
+        menu.Closing += OnMenuClosing;
+        menu.Closed += OnMenuClosed;
+    }
+
+    // A plain left click opens the menu too, not only a right click.
+    void OnTrayClick(object? sender, MouseEventArgs e)
+    {
+        if(e.Button != MouseButtons.Left)
+            return;
+
+        // Windows Forms only opens a tray menu on a right click. Its own routine for doing that is not
+        // public, so it is found by name. Using it means the menu also closes properly on a click elsewhere.
+        MethodInfo? show = typeof(NotifyIcon).GetMethod("ShowContextMenu", BindingFlags.Instance | BindingFlags.NonPublic);
+        if(show != null)
+            show.Invoke(_tray, null);
+        else
+            _menu.Show(Cursor.Position);
+    }
+
+    // Clicking the update item leaves the menu open, so its answer can be read right where the click was.
+    void OnMenuClosing(object? sender, ToolStripDropDownClosingEventArgs e)
+    {
+        if(e.CloseReason == ToolStripDropDownCloseReason.ItemClicked && _updateItem.Selected)
+            e.Cancel = true;
+    }
+
+    // Once the menu is put away, an "up to date" or "could not check" answer goes back to the plain wording.
+    void OnMenuClosed(object? sender, ToolStripDropDownClosedEventArgs e)
+    {
+        if(_available == null && !_updateBusy)
+            _updateItem.Text = "Check for updates";
     }
 
     // "Start with Windows" is a single entry in the current user's list of start-up programs.
@@ -231,14 +266,17 @@ internal sealed class SnowApp : ApplicationContext
             CheckForUpdate(true);
     }
 
-    // "asked" is true when the person chose Check for updates, so they always get an answer.
-    // The automatic daily check stays silent unless it finds something new.
+    // "asked" is true when the person chose Check for updates: the answer then appears in the menu itself.
+    // The automatic daily check stays silent unless it finds something new, which it announces by the clock.
     async void CheckForUpdate(bool asked)
     {
         if(_updateBusy)
             return;
 
         _updateBusy = true;
+        if(asked)
+            _updateItem.Text = "Checking for updates...";
+
         Version? latest = null;
         try
         {
@@ -255,11 +293,11 @@ internal sealed class SnowApp : ApplicationContext
             bool news = latest != _available;
             _available = latest;
             _updateItem.Text = "Install update " + latest;
-            if(news || asked)
-                Notify("Version " + latest + " is available. Right-click the snowflake and choose Install update.");
+            if(news && !asked)
+                Notify("Version " + latest + " is available. Click the snowflake and choose Install update.");
         }
         else if(asked)
-            Notify(latest == null ? "Could not check for updates. Check the internet connection and try again." : "SnowDrift is up to date.");
+            _updateItem.Text = latest == null ? "Could not check. Click to try again" : "SnowDrift is up to date";
     }
 
     async void InstallUpdate()
@@ -268,7 +306,6 @@ internal sealed class SnowApp : ApplicationContext
             return;
 
         _updateBusy = true;
-        _updateItem.Enabled = false;
         _updateItem.Text = "Downloading update...";
 
         string? problem;
@@ -289,7 +326,6 @@ internal sealed class SnowApp : ApplicationContext
         }
 
         _updateBusy = false;
-        _updateItem.Enabled = true;
         _updateItem.Text = "Install update " + _available;
         Notify(problem);
     }
