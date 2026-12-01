@@ -9,8 +9,11 @@ internal static class PlowArt
     public const float Height = 31f;
 
     // Returns the plow as pixels in the form the overlay uses (colour already multiplied by transparency).
-    public static uint[] Build(float scale, out int width, out int height)
+    // "readsLeft" paints the lettering on the door back to front, for the copy that the overlay mirrors
+    // when the plow drives left. Mirrored a second time on screen, the lettering reads the right way round.
+    public static uint[] Build(float scale, out int width, out int height, bool readsLeft = false)
     {
+        _backward = readsLeft;
         width = (int)MathF.Ceiling(Width * scale);
         height = (int)MathF.Ceiling(Height * scale);
         uint[] pixels = new uint[width * height];
@@ -49,6 +52,8 @@ internal static class PlowArt
         return pixels;
     }
 
+    static bool _backward;
+
     static uint Rgb(int r, int g, int b)
     {
         return 0xFF000000u | ((uint)r << 16) | ((uint)g << 8) | (uint)b;
@@ -71,6 +76,58 @@ internal static class PlowArt
     static float Distance(float x, float y, float cx, float cy)
     {
         return MathF.Sqrt((x - cx) * (x - cx) + (y - cy) * (y - cy));
+    }
+
+    // How far a point is from the straight line between two others.
+    static float Stroke(float x, float y, float ax, float ay, float bx, float by)
+    {
+        float dx = bx - ax, dy = by - ay;
+        float along = Math.Clamp(((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy), 0f, 1f);
+
+        return Distance(x, y, ax + dx * along, ay + dy * along);
+    }
+
+    // The company's logo on the doors, like a vinyl decal: the letters VHKW in teal, then the red
+    // hibiscus flower with its yellow stamen. Returns 0 where the decal leaves the paint showing.
+    static uint Decal(float x, float y)
+    {
+        if(x < 18f || x > 37.6f || y < 14.9f || y > 19.9f)
+            return 0;
+
+        if(_backward)
+            x = 55.6f - x;
+
+        const float top = 15.5f, bottom = 19.3f, middle = 17.4f, pen = 0.42f;
+        uint teal = Rgb(22, 160, 176);
+
+        // V
+        if(Stroke(x, y, 18.7f, top, 20f, bottom) <= pen || Stroke(x, y, 21.3f, top, 20f, bottom) <= pen)
+            return teal;
+
+        // H
+        if(Stroke(x, y, 22.3f, top, 22.3f, bottom) <= pen || Stroke(x, y, 24.5f, top, 24.5f, bottom) <= pen || Stroke(x, y, 22.3f, middle, 24.5f, middle) <= pen * 0.8f)
+            return teal;
+
+        // K
+        if(Stroke(x, y, 25.6f, top, 25.6f, bottom) <= pen || Stroke(x, y, 27.7f, top, 25.8f, middle) <= pen || Stroke(x, y, 26.3f, middle - 0.3f, 27.9f, bottom) <= pen)
+            return teal;
+
+        // W
+        if(Stroke(x, y, 28.7f, top, 29.7f, bottom) <= pen || Stroke(x, y, 29.7f, bottom, 30.7f, top + 0.9f) <= pen
+            || Stroke(x, y, 30.7f, top + 0.9f, 31.7f, bottom) <= pen || Stroke(x, y, 31.7f, bottom, 32.7f, top) <= pen)
+            return teal;
+
+        // The flower's stamen: a yellow sweep from its middle up and out past the petals.
+        if(Stroke(x, y, 35.3f, 17.7f, 37.1f, 15.4f) <= 0.28f)
+            return Rgb(255, 206, 0);
+
+        // Five rounded petals.
+        float fx = x - 35.1f, fy = y - 17.5f;
+        float reach = 2.25f * (0.6f + 0.4f * MathF.Abs(MathF.Cos(2.5f * (MathF.Atan2(fy, fx) + 0.35f))));
+        if(fx * fx + fy * fy <= reach * reach)
+            return Rgb(208, 42, 82);
+
+        return 0;
     }
 
     // The line of the roof and bonnet: how high the body reaches at each point along its length.
@@ -170,6 +227,11 @@ internal static class PlowArt
             // A band of reflected sky across the upper glass.
             return y < Top(x) + 2.4f ? Rgb(92, 108, 130) : Rgb(44, 52, 66);
         }
+
+        // The decal goes over the doors and whatever lines cross them.
+        uint decal = Decal(x, y);
+        if(decal != 0)
+            return decal;
 
         // Door shut lines and handles.
         if(y > 12.6f && ((x >= 17.6f && x <= 17.95f) || (x >= 27.8f && x <= 28.15f) || (x >= 37.6f && x <= 37.95f)))

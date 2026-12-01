@@ -16,6 +16,7 @@ internal sealed unsafe class Overlay : Form
     Point _origin;
     readonly Sprite[] _sprites = new Sprite[Simulation.SpriteCount];
     uint[] _plow = Array.Empty<uint>();
+    uint[] _plowLeft = Array.Empty<uint>();
     int _plowW, _plowH;
     PenguinParts _penguin = new();
     Frost? _frost;
@@ -147,6 +148,7 @@ internal sealed unsafe class Overlay : Form
         }
 
         _plow = PlowArt.Build(scale, out _plowW, out _plowH);
+        _plowLeft = PlowArt.Build(scale, out _plowW, out _plowH, true);
         _penguin = PenguinArt.Build(scale);
         _scraperPart = ScraperArt.Build(scale * ScraperSizes[_scraperStep]);
         _shards = ShardArt.Build(scale);
@@ -175,7 +177,8 @@ internal sealed unsafe class Overlay : Form
                     continue;
 
                 // Driving left, the picture is read back to front, which mirrors it.
-                uint s = _plow[y * _plowW + (l.PlowDir > 0 ? x : _plowW - 1 - x)];
+                // (It has its own picture for that, with the lettering on its door reversed so that it still reads properly.)
+                uint s = l.PlowDir > 0 ? _plow[y * _plowW + x] : _plowLeft[y * _plowW + _plowW - 1 - x];
                 uint a = s >> 24;
                 if(a == 0)
                     continue;
