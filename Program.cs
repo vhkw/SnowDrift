@@ -34,6 +34,33 @@ internal static class Program
     }
 }
 
+// A menu item that can be told to keep asking for its present amount of room, whatever its text then
+// changes to. A menu lays itself out from what each item asks for, so while the request is held steady
+// nothing in the menu moves.
+internal sealed class SteadyMenuItem : ToolStripMenuItem
+{
+    Size? _held;
+
+    public SteadyMenuItem(string text) : base(text)
+    {
+    }
+
+    public void Hold()
+    {
+        _held = base.GetPreferredSize(Size.Empty);
+    }
+
+    public void Release()
+    {
+        _held = null;
+    }
+
+    public override Size GetPreferredSize(Size constrainingSize)
+    {
+        return _held ?? base.GetPreferredSize(constrainingSize);
+    }
+}
+
 // Ties the pieces together: the overlay window, the window tracker, the snow simulation and the tray icon.
 internal sealed class SnowApp : ApplicationContext
 {
@@ -46,7 +73,7 @@ internal sealed class SnowApp : ApplicationContext
     readonly Stopwatch _clock = Stopwatch.StartNew();
     readonly List<Rectangle> _fullScreen = new();
     readonly ToolStripMenuItem[] _intensityItems = new ToolStripMenuItem[3];
-    readonly ToolStripMenuItem _updateItem = new("Check for updates");
+    readonly SteadyMenuItem _updateItem = new("Check for updates");
     readonly ToolStripMenuItem _autoStartItem = new("Start with Windows");
     readonly Settings _settings = Settings.Load();
     SettingsForm? _settingsForm;
@@ -400,13 +427,11 @@ internal sealed class SnowApp : ApplicationContext
     // Shows a "working on it" message in the update item, with dots that keep moving so it is plainly alive.
     void StartBusy(string text)
     {
-        // Size the item for the longest form of the message and hold it there, so the menu keeps one
-        // width while the dots come and go.
-        _updateItem.AutoSize = true;
+        // Have the item keep asking for the room its longest form needs, so that neither the menu nor
+        // the highlight behind the item changes size while the dots come and go.
+        _updateItem.Release();
         _updateItem.Text = text + "...";
-        Size widest = _updateItem.GetPreferredSize(Size.Empty);
-        _updateItem.AutoSize = false;
-        _updateItem.Size = new Size(Math.Max(widest.Width, _updateItem.Width), Math.Max(widest.Height, _updateItem.Height));
+        _updateItem.Hold();
         _menu.MinimumSize = new Size(_menu.Width, 0);
 
         _busyText = text;
@@ -423,7 +448,7 @@ internal sealed class SnowApp : ApplicationContext
     void StopBusy()
     {
         _dotsTimer.Stop();
-        _updateItem.AutoSize = true;
+        _updateItem.Release();
     }
 
     // One dot, two dots, three dots, and round again.
