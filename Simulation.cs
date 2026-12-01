@@ -18,6 +18,7 @@ internal struct Flake
     public byte Sprite;     // which size of flake to draw (0 = smallest)
     public byte Alpha;      // how opaque the flake is
     public bool Lands;      // false = falls in front of windows and only settles on the floor
+    public IntPtr Skip;     // the window this flake fell off, which it will not settle back onto
     public bool Fading;     // true = spray thrown up by the snowplow: it fades out in the air and never lands
 }
 
@@ -77,6 +78,7 @@ internal sealed class Ledge
     public int Active;                           // frames of settling still to run
     public bool Seen;
     public float SpillLeft, SpillRight;          // snow that has slid off each end
+    public float SlideDebt;                      // snow left behind by a moving window, not yet turned into flakes
     public ShakeDetector ShakeX, ShakeY;
 
     // Snowplow. Only floors have one.
@@ -269,7 +271,7 @@ internal sealed class Simulation
     }
 
     // A flake knocked off a drift: it starts with a shove, then gravity takes over.
-    void AddLoose(float x, float y, float vx, float vy, bool lands, float grace = 0.15f)
+    void AddLoose(float x, float y, float vx, float vy, bool lands, float grace = 0.15f, IntPtr skip = default)
     {
         if(FlakeCount >= MaxFlakes)
             return;
@@ -285,6 +287,7 @@ internal sealed class Simulation
         f.Phase = Rand(0f, MathF.Tau);
         f.Sway = Rand(0.3f, 0.8f);
         f.Grace = grace;
+        f.Skip = skip;
         f.Sprite = (byte)sprite;
         f.Alpha = (byte)Rand(190f, 255f);
         f.Lands = lands;
@@ -356,7 +359,7 @@ internal sealed class Simulation
 
         foreach(Ledge l in Ledges)
         {
-            if(!l.IsFloor && !f.Lands)
+            if(!l.IsFloor && (!f.Lands || l.Hwnd == f.Skip))
                 continue;
             if(x < l.Left || x >= l.Right)
                 continue;
@@ -468,14 +471,14 @@ internal sealed class Simulation
             {
                 l.SpillLeft -= flake;
                 if(!l.Covered[0])
-                    AddLoose(l.Left - 1, l.Top - 1, Rand(-25f, 0f) * Scale, 0f, false);
+                    AddLoose(l.Left - 1, l.Top - 1, Rand(-25f, 0f) * Scale, 0f, true, 0.15f, l.Hwnd);
             }
 
             if(l.SpillRight >= flake)
             {
                 l.SpillRight -= flake;
                 if(!l.Covered[n - 1])
-                    AddLoose(l.Right, l.Top - 1, Rand(0f, 25f) * Scale, 0f, false);
+                    AddLoose(l.Right, l.Top - 1, Rand(0f, 25f) * Scale, 0f, true, 0.15f, l.Hwnd);
             }
         }
 
@@ -484,6 +487,7 @@ internal sealed class Simulation
     }
 
     // Turns everything visible on a ledge into falling flakes. Used for a shake, and when a window closes.
+    // The flakes can settle on other windows underneath, but never back on the one they came from.
     void Shed(Ledge l, float vx, float grace = 0.15f)
     {
         float mass = 0f;
@@ -508,12 +512,60 @@ internal sealed class Simulation
             while(debt >= perFlake)
             {
                 debt -= perFlake;
-                AddLoose(l.Left + k, l.Top - Rand() * h, vx + Rand(-50f, 50f) * Scale, Rand(-50f, 20f) * Scale, false, grace);
+                AddLoose(l.Left + k, l.Top - Rand() * h, vx + Rand(-50f, 50f) * Scale, Rand(-50f, 20f) * Scale, true, grace, l.Hwnd);
             }
         }
 
         l.SpillLeft = 0f;
         l.SpillRight = 0f;
+    }
+
+    // A window has moved sideways. Its snow is not stuck to it: the drift stays where it was on the
+    // screen while the window slides out from under it, and whatever is left with nothing beneath it falls.
+    void Slide(Ledge l, int dx)
+    {
+        int n = l.H.Length;
+        if(Math.Abs(dx) >= n)
+        {
+            Shed(l, 0f);
+            return;
+        }
+
+        if(dx > 0)
+        {
+            for(int k = 0; k < dx; k++)
+                LeaveBehind(l, k);
+
+            Array.Copy(l.H, dx, l.H, 0, n - dx);
+            Array.Clear(l.H, n - dx, dx);
+        }
+        else
+        {
+            int m = -dx;
+            for(int k = n - m; k < n; k++)
+                LeaveBehind(l, k);
+
+            Array.Copy(l.H, 0, l.H, m, n - m);
+            Array.Clear(l.H, 0, m);
+        }
+
+        l.Active = 40;
+    }
+
+    // Turns one column of a drift into falling flakes, at the spot on the screen where it was resting.
+    void LeaveBehind(Ledge l, int k)
+    {
+        float h = l.H[k];
+        if(h <= 0f || l.Covered[k])
+            return;
+
+        float flake = 9f * Scale * Scale;
+        l.SlideDebt += h;
+        while(l.SlideDebt >= flake)
+        {
+            l.SlideDebt -= flake;
+            AddLoose(l.Left + k, l.Top - Rand() * h, Rand(-15f, 15f) * Scale, Rand(-10f, 30f) * Scale, true, 0.05f, l.Hwnd);
+        }
     }
 
     // ---------------------------------------------------------------- snowplow
@@ -698,8 +750,10 @@ internal sealed class Simulation
                     l.Covered = new bool[h.Length];
                     l.Active = 40;
                 }
+                else if(dx != 0)
+                    Slide(l, dx);
 
-                // The drift simply rides along with the window, unless the movement adds up to a shake.
+                // Moving up or down carries the drift along. A quick back-and-forth shake drops all of it.
                 float swing = 10f * Scale;
                 bool shaken = l.ShakeX.Update(dx, _time, swing);
                 shaken |= l.ShakeY.Update(dy, _time, swing);
@@ -832,8 +886,8 @@ internal sealed class Simulation
 
         l.Active = 40;
 
-        // Snow knocked off a window falls away in front of it. On the floor it lands again nearby,
-        // so it ends up pushed aside.
+        // Snow knocked off a window falls away in front of it and can settle on a window underneath.
+        // On the floor it lands again nearby, so it ends up pushed aside.
         int count = Math.Min(12, (int)(removed / (9f * Scale * Scale)) + 1);
         for(int i = 0; i < count; i++)
         {
@@ -842,7 +896,9 @@ internal sealed class Simulation
                 cy - Rand(0f, radius),
                 vx * 0.3f + Rand(-60f, 60f) * Scale,
                 MathF.Min(0f, vy * 0.2f) - Rand(30f, 140f) * Scale,
-                false);
+                true,
+                0.15f,
+                l.Hwnd);
         }
     }
 }

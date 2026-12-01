@@ -1,6 +1,6 @@
 # SnowDrift
 
-Falling snow for the Windows desktop. Snow settles on the tops of open windows and on the bottom of each monitor. Moving the cursor through a drift knocks it loose, and shaking a window drops its snow. When the snow along the bottom of a monitor gets deep enough, a small snowplow drives across and clears it.
+Falling snow for the Windows desktop. Snow settles on the tops of open windows and on the bottom of each monitor. Moving the cursor through a drift knocks it loose, and shaking a window drops its snow. Dragging a window sideways slides it out from under its drift, and the falling snow settles on any window underneath. When the snow along the bottom of a monitor gets deep enough, a small snowplow drives across and clears it.
 
 ## Install
 
