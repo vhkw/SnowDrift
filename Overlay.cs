@@ -180,7 +180,7 @@ internal sealed unsafe class Overlay : Form
 
         // The wheels turn with the distance covered, as rolling wheels do. They are shown turning at half
         // their true rate: at full speed the spokes pass too quickly for the eye and seem to stand still.
-        float spokes = l.PlowX * l.PlowDir / (5.7f * _scale) * 0.5f * 5f / MathF.Tau;
+        float spokes = l.PlowX * l.PlowDir / (4.85f * _scale) * 0.5f * 5f / MathF.Tau;
         int frame = (int)((spokes - MathF.Floor(spokes)) * PlowArt.Frames) % PlowArt.Frames;
 
         // The warning light flashes a little over twice a second.

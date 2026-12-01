@@ -1,11 +1,11 @@
 namespace SnowDrift;
 
-// Draws the little snowplow: a white family car with a plow blade on its nose. It is described as simple shapes on a 68 x 31 grid and painted at
+// Draws the little snowplow: a white car with a plow blade on its nose and a flashing light on its roof. It is described as simple shapes on a 77 x 31 grid and painted at
 // whatever size the screen's scaling needs, so it stays sharp on any monitor and needs no image file.
 // It faces right; the overlay mirrors it when it drives left.
 internal static class PlowArt
 {
-    public const float Width = 68f;
+    public const float Width = 77f;
     public const float Height = 31f;
 
     // Returns the plow as pixels in the form the overlay uses (colour already multiplied by transparency).
@@ -70,10 +70,10 @@ internal static class PlowArt
     // Whether a point of the grid is somewhere that differs between pictures: a wheel, or the light and its rays.
     static bool Changes(float x, float y)
     {
-        if(y >= 18f)
-            return MathF.Abs(x - RearWheelX) <= 7f || MathF.Abs(x - FrontWheelX) <= 7f;
+        if(y >= 20.5f)
+            return MathF.Abs(x - RearWheelX) <= 6f || MathF.Abs(x - FrontWheelX) <= 6f;
 
-        return y <= 10f && x >= 18.5f && x <= 31.5f;
+        return y <= 9.5f && x >= 22.5f && x <= 35.5f;
     }
 
     static bool _backward;
@@ -120,8 +120,9 @@ internal static class PlowArt
     // hibiscus flower with its yellow stamen. Returns 0 where the decal leaves the paint showing.
     static uint Decal(float x, float y)
     {
-        // (The decal was laid out before the car was lengthened; this slides it along to sit mid-way along the doors.)
-        x -= 2.6f;
+        // (The decal was laid out for an earlier car; this slides it to the middle of this one's doors.)
+        x -= 4.4f;
+        y -= 4.3f;
         if(x < 18f || x > 37.6f || y < 13.9f || y > 18.9f)
             return 0;
 
@@ -161,184 +162,160 @@ internal static class PlowArt
         return 0;
     }
 
-    // The line of the roof and bonnet: how high the body reaches at each point along its length.
-    // (Smaller numbers are higher up.) Outside the body's length it returns a height below the body.
-    // The shape is the one most modern crossovers share: a raked tailgate under a small roof spoiler,
-    // a roof that is highest over the front seats and falls gently toward the back, a fast windscreen
-    // and a short bonnet that rolls over into the nose.
-    static float Top(float x)
+    // The car is the one from the owner's own sketch, as redrawn cleanly from it. Its outline and
+    // details are kept below as the corner points of that drawing, in the drawing's own measurements
+    // (where it faced left); In() and Edge() turn a point of our grid into those measurements first.
+    static readonly float[] BodyX = { 90, 100, 120, 270, 460, 500, 648, 760, 888, 1090, 1180, 1238, 1240, 1215, 1290, 1335, 1345, 1340, 1220, 215, 160, 93, 90 };
+    static readonly float[] BodyY = { 372, 340, 328, 292, 258, 232, 162, 145, 133, 146, 160, 176, 186, 196, 255, 298, 460, 480, 527, 527, 500, 497, 470 };
+    static readonly float[] FrontGlassX = { 600, 768, 768, 604, 598 };
+    static readonly float[] FrontGlassY = { 232, 186, 254, 263, 250 };
+    static readonly float[] RearGlassX = { 832, 975, 1000, 1034, 834 };
+    static readonly float[] RearGlassY = { 182, 180, 195, 240, 254 };
+    static readonly float[] QuarterGlassX = { 1030, 1096, 1092, 1070 };
+    static readonly float[] QuarterGlassY = { 185, 198, 209, 216 };
+    static readonly float[] MirrorX = { 556, 586, 608, 578 };
+    static readonly float[] MirrorY = { 268, 250, 264, 284 };
+    static readonly float[] HeadlightX = { 93, 200, 205, 96 };
+    static readonly float[] HeadlightY = { 356, 320, 331, 375 };
+    static readonly float[] TailLightX = { 1284, 1338, 1338, 1290 };
+    static readonly float[] TailLightY = { 248, 294, 312, 282 };
+
+    // Whether a point lies inside a shape given by its corners.
+    static bool In(float[] cx, float[] cy, float u, float v)
     {
-        if(x < 4f || x > 57f)
-            return 99f;
+        bool inside = false;
+        for(int i = 0, j = cx.Length - 1; i < cx.Length; j = i++)
+        {
+            if((cy[i] > v) != (cy[j] > v) && u < (cx[j] - cx[i]) * (v - cy[i]) / (cy[j] - cy[i]) + cx[i])
+                inside = !inside;
+        }
 
-        // Blending each point with its neighbours takes the corners off where two lines meet.
-        float before = MathF.Max(x - 0.9f, 4f), after = MathF.Min(x + 0.9f, 57f);
-
-        return (Line(before) + 2f * Line(x) + Line(after)) / 4f;
+        return inside;
     }
 
-    static float Line(float x)
+    // How far a point is from the nearest edge of a shape.
+    static float Edge(float[] cx, float[] cy, float u, float v)
     {
-        if(x < 5.5f)
-            return 15.6f - (x - 4f) * 1.1f;                 // the tail, tucking in below the rear window
-        if(x < 10.5f)
-            return 13.95f - (x - 5.5f) / 5f * 6.5f;         // the raked rear window
-        if(x < 12f)
-            return 7.45f - (x - 10.5f) * 0.2f;              // the spoiler over it
-        if(x < 30f)
-            return 7.15f - 1.3f * MathF.Sin((x - 12f) / 18f * MathF.PI / 2f);  // the roof, rising toward the front seats
-        if(x < 35f)
-            return 5.85f + (x - 30f) * (x - 30f) * 0.018f;  // easing over into the windscreen
-        if(x < 46f)
-            return 6.3f + (x - 35f) / 11f * 6f;             // the windscreen
-        if(x < 52.5f)
-            return 12.3f + (x - 46f) / 6.5f * 1.6f;         // the bonnet
+        float nearest = float.MaxValue;
+        for(int i = 0, j = cx.Length - 1; i < cx.Length; j = i++)
+            nearest = MathF.Min(nearest, Stroke(u, v, cx[j], cy[j], cx[i], cy[i]));
 
-        // The nose curves over and down.
-        float nose = x - 52.5f;
-
-        return 13.9f + 4.5f - MathF.Sqrt(20.25f - nose * nose);
+        return nearest;
     }
 
-    // The line along the bottom of the windows. It climbs toward the back, which is what gives the
-    // side glass its wedge shape.
-    static float Belt(float x)
+    // One pane of glass: dark, with a pale trim around its edge. Returns 0 outside the pane.
+    static uint Glass(float[] cx, float[] cy, float u, float v)
     {
-        return 12.5f - (45f - x) * 0.05f;
+        if(!In(cx, cy, u, v))
+            return 0;
+
+        return Edge(cx, cy, u, v) < 4f ? Rgb(176, 181, 192) : Rgb(44, 48, 56);
     }
 
-    // Whether a point is inside the painted body of the car.
-    static bool Body(float x, float y)
-    {
-        if(y < Top(x) || y > 22f)
-            return false;
-
-        // Well-rounded lower corners at the tail and the nose.
-        if(y > 18.5f && (x < 7.5f || x > 53.5f))
-            return Distance(x, y, x < 7.5f ? 7.5f : 53.5f, 18.5f) <= 3.5f;
-
-        return true;
-    }
-
-    static uint Mix(uint from, uint to, float amount)
-    {
-        amount = Math.Clamp(amount, 0f, 1f);
-        int r = (int)(((from >> 16) & 0xFF) * (1f - amount) + ((to >> 16) & 0xFF) * amount);
-        int g = (int)(((from >> 8) & 0xFF) * (1f - amount) + ((to >> 8) & 0xFF) * amount);
-        int b = (int)((from & 0xFF) * (1f - amount) + (to & 0xFF) * amount);
-
-        return Rgb(r, g, b);
-    }
-
-    const float WheelY = 22.3f, RearWheelX = 14f, FrontWheelX = 46.5f;
+    const float WheelY = 26.15f, RearWheelX = 15.1f, FrontWheelX = 53.45f;
 
     // The colour of the plow at one point of the grid, or 0 for empty space. Front-most shapes come first.
-    // It is a white crossover with a plow blade on the front and a warning light on the roof.
     static uint Sample(float x, float y)
     {
         // Plow blade: a curved slice of a ring, hollow side facing forward.
-        float blade = Distance(x, y, 73f, 18.5f);
-        if(blade >= 11.5f && blade <= 14f && x <= 67f && y >= 6f)
+        float blade = Distance(x, y, 81.75f, 18.5f);
+        if(blade >= 11.5f && blade <= 14f && x <= 75.75f && y >= 6f)
             return blade > 13.1f ? Rgb(112, 122, 138) : Rgb(172, 182, 196);
 
-        // The car itself is drawn lower than the grid it was designed on, so that with its wheels tucked
-        // up into the body they still reach the ground.
-        y -= 3f;
-
-        // Arm holding the blade.
-        if(Box(x, y, 54f, 19.4f, 61.5f, 21.6f))
-            return Rgb(70, 72, 80);
-
-        // Wheels: a low tyre around a large silver wheel, with five dark gaps between its spokes.
+        // Wheels: a tyre around a dark wheel with a silver rim and five pairs of silver spokes.
         float rear = Distance(x, y, RearWheelX, WheelY);
         float front = Distance(x, y, FrontWheelX, WheelY);
         float wheel = MathF.Min(rear, front);
-        if(wheel <= 5.7f)
+        if(wheel <= 4.85f)
         {
-            if(wheel > 4.3f)
-                return Rgb(28, 29, 34);
-            if(wheel > 3.9f)
-                return Rgb(214, 219, 228);      // the bright rim
-            if(wheel < 0.9f)
-                return Rgb(70, 73, 82);
+            if(wheel > 3.65f)
+                return Rgb(30, 31, 36);
+            if(wheel > 3.3f)
+                return Rgb(196, 199, 206);
+            if(wheel < 0.75f)
+                return Rgb(36, 37, 43);
 
             float cx = rear < front ? RearWheelX : FrontWheelX;
             float turn = MathF.Atan2(y - WheelY, x - cx) / MathF.Tau * 5f - _turn;
             turn -= MathF.Floor(turn);
 
-            return wheel > 1.5f && turn < 0.42f ? Rgb(40, 42, 50) : Rgb(188, 194, 205);
+            // Each spoke is a pair of slim bars with a gap between them.
+            return turn < 0.1f || (turn > 0.17f && turn < 0.27f) ? Rgb(196, 199, 206) : Rgb(62, 64, 72);
         }
 
         // Warning light on the roof.
         // It flashes: dull amber when dark, and bright with short rays of light around it when lit.
-        if(Box(x, y, 23f, 3f, 27f, 5.8f, 1f))
+        if(Box(x, y, 27f, 5.3f, 31f, 8.3f, 1f))
             return _lit ? Rgb(255, 238, 150) : Rgb(190, 122, 0);
-        if(_lit && Box(x, y, 22.4f, 2.4f, 27.6f, 5.8f, 1.4f))
+        if(_lit && Box(x, y, 26.4f, 4.7f, 31.6f, 8.3f, 1.4f))
             return Rgb(255, 190, 0);
-        if(_lit && (Stroke(x, y, 25f, 1.5f, 25f, 0.3f) <= 0.3f || Stroke(x, y, 21.6f, 2.4f, 20.5f, 1.5f) <= 0.3f || Stroke(x, y, 28.4f, 2.4f, 29.5f, 1.5f) <= 0.3f
-            || Stroke(x, y, 21.3f, 4.4f, 19.9f, 4.4f) <= 0.3f || Stroke(x, y, 28.7f, 4.4f, 30.1f, 4.4f) <= 0.3f))
+        if(_lit && (Stroke(x, y, 29f, 3.8f, 29f, 2.6f) <= 0.3f || Stroke(x, y, 25.6f, 4.7f, 24.5f, 3.8f) <= 0.3f || Stroke(x, y, 32.4f, 4.7f, 33.5f, 3.8f) <= 0.3f
+            || Stroke(x, y, 25.3f, 6.8f, 23.9f, 6.8f) <= 0.3f || Stroke(x, y, 32.7f, 6.8f, 34.1f, 6.8f) <= 0.3f))
             return Rgb(255, 208, 40);
 
-        // Roof rail: a slim silver bar standing just proud of the roof.
-        if(x >= 14.5f && x <= 33f && y >= Top(x) - 0.62f && y <= Top(x) - 0.12f)
-            return Rgb(150, 158, 172);
+        // From here on, the point is looked up in the sketch's own measurements. The sketch faced left
+        // and was twenty times the size of this grid.
+        float u = 1345f - (x - 3f) * 20f, v = (y - 1.25f) * 20f;
+        uint outline = Rgb(108, 112, 122);
 
-        // Door mirror, in the body colour with a dark foot.
-        if(Box(x, y, 42.6f, 10.5f, 45.2f, 12.3f, 0.8f))
-            return y > 11.8f ? Rgb(60, 64, 74) : Rgb(236, 240, 246);
+        // Door mirror: it stands out from the body, so it comes before the body itself.
+        if(In(MirrorX, MirrorY, u, v))
+            return Edge(MirrorX, MirrorY, u, v) < 5f ? outline : Rgb(246, 246, 244);
 
-        if(!Body(x, y))
-            return 0;
-
-        // A grey line around the whole body, so that a white car shows up against white snow.
-        const float line = 0.55f;
-        if(!Body(x - line, y) || !Body(x + line, y) || !Body(x, y - line) || !Body(x, y + line))
-            return Rgb(104, 114, 132);
-
-        // Dark trim around the wheel openings, along the sills and under each bumper.
-        if(wheel <= 7f || y >= 20.4f || (y >= 19f && (x < 6.5f || x > 54f)))
-            return Rgb(46, 49, 58);
-
-        // Lights: a slim headlight sweeping back from the nose, and a slim red light wrapping round the tail.
-        if(Box(x, y, 50.2f, 14.5f, 56f, 15.5f, 0.5f) && y <= 14.5f + (56f - x) * 0.12f + 0.5f)
-            return x < 51.4f ? Rgb(150, 160, 176) : Rgb(255, 246, 200);
-        if(Box(x, y, 4.3f, 14.1f, 8.6f, 15.2f, 0.5f))
-            return Rgb(206, 34, 40);
-
-        // Windows: dark glass under the roof line and above the rising belt line, so that it narrows to
-        // a point at the back. The pillars between the panes are gloss black, which makes it read as one sweep of glass.
-        float belt = Belt(x);
-        if(y <= belt && y >= Top(x) + 1.15f && x >= 8f && x <= 44.9f && y >= Top(x - 1.3f) + 0.5f && y >= Top(x + 1.3f) + 0.5f)
+        if(!In(BodyX, BodyY, u, v))
         {
-            if((x >= 18.4f && x <= 19.3f) || (x >= 30.7f && x <= 31.5f))
-                return Rgb(20, 22, 28);
-
-            // Sky reflected in the upper glass, fading down into the dark of the cabin.
-            return Mix(Rgb(120, 140, 166), Rgb(34, 40, 52), (y - Top(x) - 1.15f) / 2.6f);
+            // Arm holding the blade, reaching forward from under the nose.
+            return Box(x, y, 64f, 22.4f, 70.2f, 24.4f) ? Rgb(70, 72, 80) : 0u;
         }
 
-        // A bright strip of trim along the bottom of the windows.
-        if(y > belt && y <= belt + 0.38f && x >= 9.5f && x <= 45f)
-            return Rgb(176, 184, 198);
+        // The wheel openings are cut out of the body, with a dark band of trim around each.
+        float arch = MathF.Min(Distance(u, v, 1103f, 498f), Distance(u, v, 336f, 498f));
+        if(arch < 108f)
+            return 0;
+        if(arch < 124f)
+            return Rgb(44, 46, 52);
+
+        // Dark trim along the sills and under each bumper.
+        float trim = u < 215f ? 468f + (u - 93f) / 122f * 24f : u > 1220f ? 492f - (u - 1220f) / 125f * 32f : 495f;
+        if(v > trim)
+            return Rgb(44, 46, 52);
+
+        // The red tail light sits right on the edge of the body, so it comes before the outline.
+        if(In(TailLightX, TailLightY, u, v))
+            return Rgb(190, 40, 48);
+
+        // A grey line around the body, so that a white car shows up against white snow.
+        if(Edge(BodyX, BodyY, u, v) < 8f)
+            return outline;
+
+        // Lights.
+        if(In(HeadlightX, HeadlightY, u, v))
+            return Edge(HeadlightX, HeadlightY, u, v) < 3f ? Rgb(150, 160, 178) : Rgb(226, 236, 250);
+
+        // Windows.
+        uint glass = Glass(FrontGlassX, FrontGlassY, u, v);
+        if(glass == 0)
+            glass = Glass(RearGlassX, RearGlassY, u, v);
+        if(glass == 0)
+            glass = Glass(QuarterGlassX, QuarterGlassY, u, v);
+        if(glass != 0)
+            return glass;
 
         // The decal goes over the doors and whatever lines cross them.
         uint decal = Decal(x, y);
         if(decal != 0)
             return decal;
 
-        // Door shut lines and slim handles.
-        if(y > belt + 0.4f && ((x >= 18.6f && x <= 18.9f) || (x >= 31f && x <= 31.3f) || (x >= 43.2f && x <= 43.5f)))
-            return Rgb(182, 190, 204);
-        if(Box(x, y, 26.6f, 13f, 29.4f, 13.5f, 0.25f) || Box(x, y, 38.8f, 13.2f, 41.6f, 13.7f, 0.25f))
-            return Rgb(160, 170, 186);
+        // The crease along the shoulder, the door shut lines and the handles.
+        uint detail = Rgb(186, 190, 200);
+        if(Stroke(u, v, 280f, 324f, 1310f, 284f) < 3f)
+            return detail;
+        if(Stroke(u, v, 565f, 282f, 557f, 495f) < 3f || Stroke(u, v, 800f, 184f, 806f, 495f) < 3f || Stroke(u, v, 1048f, 250f, 1036f, 365f) < 3f)
+            return detail;
+        if(Stroke(u, v, 670f, 322f, 710f, 323f) < 5f || Stroke(u, v, 920f, 318f, 960f, 319f) < 5f)
+            return Rgb(196, 199, 206);
 
-        // Paint. Gloss white is brightest along the shoulder, where the panel faces the sky, and falls
-        // into soft shadow as the doors curve under toward the sill, with one crisp crease along the side.
-        if(y > 18.55f && y < 18.95f && x > 20f && x < 41f)
-            return Rgb(198, 206, 220);
-
-        float under = (y - 13.6f) / 6.8f;
-
-        return y < 13.6f ? Rgb(253, 254, 255) : Mix(Rgb(250, 252, 254), Rgb(208, 216, 229), under * under);
+        // White paint.
+        return Rgb(246, 246, 244);
     }
 }
