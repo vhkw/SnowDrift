@@ -34,30 +34,38 @@ internal static class Program
     }
 }
 
-// A menu item that can be told to keep asking for its present amount of room, whatever its text then
-// changes to. A menu lays itself out from what each item asks for, so while the request is held steady
-// nothing in the menu moves.
+// A menu item that can show different wording from the wording the menu measures it by. A menu works
+// out the size of everything in it from the text of its items, so changing an item's text makes the
+// whole menu shuffle. Leaving the text alone and changing only what is shown keeps everything still.
 internal sealed class SteadyMenuItem : ToolStripMenuItem
 {
-    Size? _held;
+    string? _shown;
 
     public SteadyMenuItem(string text) : base(text)
     {
     }
 
-    public void Hold()
+    // What to draw in place of the item's text, or null to draw the text itself.
+    public string? Shown
     {
-        _held = base.GetPreferredSize(Size.Empty);
+        get => _shown;
+        set
+        {
+            _shown = value;
+            Invalidate();
+        }
     }
+}
 
-    public void Release()
+// Draws the menu exactly as Windows Forms normally does, apart from honouring SteadyMenuItem.Shown.
+internal sealed class SteadyRenderer : ToolStripProfessionalRenderer
+{
+    protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
     {
-        _held = null;
-    }
+        if(e.Item is SteadyMenuItem item && item.Shown != null)
+            e.Text = item.Shown;
 
-    public override Size GetPreferredSize(Size constrainingSize)
-    {
-        return _held ?? base.GetPreferredSize(constrainingSize);
+        base.OnRenderItemText(e);
     }
 }
 
@@ -184,6 +192,7 @@ internal sealed class SnowApp : ApplicationContext
     void BuildTray()
     {
         ContextMenuStrip menu = _menu;
+        menu.Renderer = new SteadyRenderer();
 
         // The name and version head the menu, greyed out because it is a label and not something to click.
         string title = "SnowDrift " + Updater.Current;
@@ -427,11 +436,9 @@ internal sealed class SnowApp : ApplicationContext
     // Shows a "working on it" message in the update item, with dots that keep moving so it is plainly alive.
     void StartBusy(string text)
     {
-        // Have the item keep asking for the room its longest form needs, so that neither the menu nor
-        // the highlight behind the item changes size while the dots come and go.
-        _updateItem.Release();
+        // The item's text is set once, to the longest form of the message, and then left alone, so the
+        // menu measures itself once and nothing in it moves. Only what is drawn changes with the dots.
         _updateItem.Text = text + "...";
-        _updateItem.Hold();
         _menu.MinimumSize = new Size(_menu.Width, 0);
 
         _busyText = text;
@@ -448,14 +455,14 @@ internal sealed class SnowApp : ApplicationContext
     void StopBusy()
     {
         _dotsTimer.Stop();
-        _updateItem.Release();
+        _updateItem.Shown = null;
     }
 
     // One dot, two dots, three dots, and round again.
     void OnDotsTick(object? sender, EventArgs e)
     {
         _dots = _dots % 3 + 1;
-        _updateItem.Text = _busyText + new string('.', _dots);
+        _updateItem.Shown = _busyText + new string('.', _dots);
     }
 
     void Notify(string message)
