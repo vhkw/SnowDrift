@@ -287,21 +287,30 @@ internal sealed class Simulation
 
     // ---------------------------------------------------------------- the iguana
 
-    // Once in a long while a cold-stunned iguana drops from the top of a screen, lands on its back in
-    // the snow with its legs in the air, lies there a few seconds, then thaws, rolls over and runs off.
-    public const int IguanaFalling = 1, IguanaLying = 2, IguanaRolling = 3, IguanaRunning = 4;
-    const float IguanaLieTime = 5.5f, IguanaRollTime = 0.45f;
+    // Once in a long while an iguana drops from the top of a screen, legs and tail flailing, and lands
+    // belly-first in the snow, which flies up all around it. It struggles up out of the hole it has
+    // made, shakes the snow off, has a look about, and then trots away off the edge of the screen.
+    //
+    // It is a puppet, like the penguin. Each stage only sets targets, and springs carry every joint
+    // toward them, so nothing snaps from one pose to the next. Angles are in degrees for an iguana
+    // facing right, positive tipping its nose down; distances are in its own design grid.
+    public const int IguanaFalling = 1, IguanaBuried = 2, IguanaShaking = 3, IguanaLooking = 4, IguanaRunning = 5;
+    const float IguanaBuriedTime = 0.7f, IguanaShakeTime = 0.9f, IguanaLookTime = 1.3f;
 
     public int IguanaState;
-    public float IguanaX, IguanaY;      // where its body meets the snow (or, falling, where its middle is)
-    public float IguanaTurn;            // degrees; 0 = the right way up, 180 = on its back
-    public float IguanaRise;            // how far its middle is held above the snow, in its own grid units
-    public float IguanaLift;            // extra height from a bounce or a hop, in pixels
-    public float IguanaStride;          // counts strides while running
     public int IguanaDir = 1;
     public Ledge? IguanaFloor;
-    float _iguanaT, _iguanaVy, _iguanaSpin;
+    public float IguanaX, IguanaY;          // the middle of its body, in screen pixels
+    public float IguanaLean, IguanaHead, IguanaWide = 1f, IguanaTall = 1f;
+    public readonly float[] IguanaTail = new float[3];      // each length of tail, relative to the one before
+    public readonly float[] IguanaLegs = new float[4];      // near front, far front, near back, far back
+
+    float _iguanaT, _iguanaVy, _iguanaStride, _iguanaGround;
+    Spring _igLean, _igHead, _igRise, _igTall, _igFlail, _igGait, _igSplay;
+    readonly Spring[] _igTail = new Spring[3];
     double _nextIguana = -1;
+
+    float IguanaDots => IguanaArt.Size * Scale;
 
     // Drops one now, unless one is already about.
     public void DropIguana()
@@ -322,23 +331,59 @@ internal sealed class Simulation
         }
 
         IguanaFloor = floor;
-        IguanaX = floor.Left + Rand(0.15f, 0.85f) * floor.Width;
+        IguanaX = floor.Left + Rand(0.2f, 0.8f) * floor.Width;
         IguanaY = top - 30f * Scale;
-        IguanaTurn = Rand(0f, 360f);
-        IguanaRise = 0f;
-        IguanaLift = 0f;
         IguanaDir = Rand() < 0.5f ? -1 : 1;
+        IguanaWide = 1f;
+        IguanaTall = 1f;
         _iguanaVy = 0f;
-        _iguanaSpin = Rand(60f, 130f) * (Rand() < 0.5f ? -1f : 1f);
         _iguanaT = 0f;
+        _iguanaStride = 0f;
+        _igLean.Set(-14f);
+        _igHead.Set(-10f);
+        _igRise.Set(0f);
+        _igTall.Set(1f);
+        _igFlail.Set(1f);
+        _igGait.Set(0f);
+        _igSplay.Set(0f);
+        for(int i = 0; i < 3; i++)
+            _igTail[i].Set(20f);
+
         IguanaState = IguanaFalling;
+        PoseIguana(0f);
     }
 
-    float IguanaGround(Ledge floor)
+    // The top of the snow under the iguana. Down in the hole it made, that is the average under its
+    // body. Once it has climbed out it stands on the highest snow along its length, so that the rim of
+    // the hole, or a hump in the drift, never hides it.
+    float IguanaSurface(Ledge floor, bool onTop = false)
     {
-        int k = Math.Clamp((int)(IguanaX - floor.Left), 0, floor.H.Length - 1);
+        int n = floor.H.Length;
+        int reach = (int)((onTop ? 12f : 7f) * IguanaDots);
+        int middle = (int)(IguanaX - floor.Left);
+        float sum = 0f, highest = 0f;
+        int count = 0;
+        for(int k = middle - reach; k <= middle + reach; k += 2)
+        {
+            float h = floor.H[Math.Clamp(k, 0, n - 1)];
+            sum += h;
+            highest = MathF.Max(highest, h);
+            count++;
+        }
 
-        return floor.Top - floor.H[k] * 0.7f;
+        return floor.Top - (onTop ? highest : sum / count);
+    }
+
+    // Throws snow up and outward from around the iguana.
+    void IguanaPuff(Ledge floor, int flakes, float spread, float force)
+    {
+        float surface = IguanaSurface(floor);
+        for(int i = 0; i < flakes; i++)
+        {
+            // Mostly up, fanning out to the sides: the further out it starts, the more sideways it goes.
+            float side = Rand(-1f, 1f);
+            AddLoose(IguanaX + side * spread * Scale, surface - Rand(0f, 10f) * Scale, side * Rand(40f, 230f) * Scale * force, -Rand(120f, 430f) * Scale * force, true, 0.3f);
+        }
     }
 
     void RunIguana(float dt)
@@ -366,70 +411,171 @@ internal sealed class Simulation
         }
 
         _iguanaT += dt;
+        float t = _iguanaT;
+        float dots = IguanaDots;
+
+        // What each joint is aiming for at this stage.
+        float lean = 0f, head = 0f, rise = 6.3f, flail = 0f, gait = 0f, splay = 0f, tailUp = -5f;
         switch(IguanaState)
         {
             case IguanaFalling:
-                // Stiff as a board, turning slowly end over end.
-                _iguanaVy = MathF.Min(_iguanaVy + Gravity * Scale * dt, 640f * Scale);
+                // Belly down, rocking, with everything waving about.
+                lean = -8f + 12f * MathF.Sin(t * 4.6f);
+                head = -14f + 9f * MathF.Sin(t * 6.3f + 1f);
+                flail = 1f;
+                tailUp = 22f;
+
+                _iguanaVy = MathF.Min(_iguanaVy + Gravity * Scale * dt, 600f * Scale);
                 IguanaY += _iguanaVy * dt;
-                IguanaTurn += _iguanaSpin * dt;
-                if(IguanaY >= IguanaGround(floor) - 4f * IguanaArt.Size * Scale)
-                {
-                    // Thump. It ends up on its back and the snow flies.
-                    IguanaState = IguanaLying;
-                    IguanaTurn = 180f;
-                    IguanaRise = 4f;
-                    _iguanaT = 0f;
-                    for(int i = 0; i < 34; i++)
-                        AddLoose(IguanaX + Rand(-22f, 22f) * Scale, IguanaGround(floor) - Rand(2f, 12f) * Scale, Rand(-170f, 170f) * Scale, -Rand(90f, 300f) * Scale, true);
-                }
+                if(IguanaY >= IguanaSurface(floor) - 1.5f * dots)
+                    LandIguana(floor);
                 break;
 
-            case IguanaLying:
-                // A bounce that dies away at once, then stillness, then a couple of twitches as it thaws.
-                IguanaY = IguanaGround(floor);
-                IguanaLift = 9f * Scale * MathF.Exp(-_iguanaT * 6f) * MathF.Abs(MathF.Sin(_iguanaT * 13f));
-                bool twitching = (_iguanaT > 3.6f && _iguanaT < 3.85f) || (_iguanaT > 4.5f && _iguanaT < 4.9f) || _iguanaT > 5.2f;
-                IguanaTurn = 180f + (twitching ? MathF.Sin(_iguanaT * 46f) * 7f : 0f);
-                if(_iguanaT >= IguanaLieTime)
-                {
-                    IguanaState = IguanaRolling;
-                    _iguanaT = 0f;
-                }
+            case IguanaBuried:
+                // Down in the hole it has made, legs spread, nose in the snow, tail in the air.
+                lean = 9f;
+                head = 16f;
+                rise = 1.2f;
+                splay = 1f;
+                tailUp = 16f;
+
+                // The snow keeps coming up for a moment after it hits.
+                if(t < 0.16f)
+                    IguanaPuff(floor, 5, 30f, 0.8f);
+
+                if(t >= IguanaBuriedTime)
+                    NextIguanaStage(IguanaShaking);
                 break;
 
-            case IguanaRolling:
-                // A hop and a half-turn puts it back on its feet.
-                float done = MathF.Min(1f, _iguanaT / IguanaRollTime);
-                float eased = done * done * (3f - 2f * done);
-                IguanaY = IguanaGround(floor);
-                IguanaTurn = 180f + 180f * eased;
-                IguanaRise = 4f + 3.5f * eased;
-                IguanaLift = MathF.Sin(done * MathF.PI) * 14f * Scale;
-                if(done >= 1f)
-                {
-                    IguanaState = IguanaRunning;
-                    IguanaTurn = 0f;
-                    IguanaLift = 0f;
-                    _iguanaT = 0f;
-                }
+            case IguanaShaking:
+                // Up onto its feet and a hard shake from nose to tail, which dies away.
+                float shake = MathF.Sin(t * 40f) * 9f * MathF.Max(0f, 1f - t / IguanaShakeTime) * MathF.Min(1f, t * 6f);
+                lean = shake;
+                head = -shake * 1.6f;
+                rise = 5.2f;
+                splay = 0.35f;
+                tailUp = shake * 1.5f;
+                if(t > 0.12f && t < 0.6f && Rand() < 40f * dt)
+                    AddLoose(IguanaX + Rand(-12f, 12f) * dots, IguanaY - Rand(1f, 5f) * dots, Rand(-150f, 150f) * Scale, -Rand(40f, 170f) * Scale, true, 0.3f);
+
+                if(t >= IguanaShakeTime)
+                    NextIguanaStage(IguanaLooking);
+                break;
+
+            case IguanaLooking:
+                // Head up for a look about, a slow bob of the chin, then down again ready to go.
+                lean = -5f;
+                head = t < 0.85f ? -30f + 7f * MathF.Sin(t * 13f) : 4f;
+                if(t >= IguanaLookTime)
+                    NextIguanaStage(IguanaRunning);
                 break;
 
             default:
-                // Off it goes, belly low, kicking up a little snow, until it is off the edge of the screen.
-                float speed = MathF.Min(190f, 60f + _iguanaT * 260f) * Scale;
+                // Off it trots, body swaying, until it is off the edge of the screen.
+                float speed = MathF.Min(170f, 50f + t * 210f) * Scale;
                 IguanaX += IguanaDir * speed * dt;
-                IguanaStride += speed * dt / (7f * Scale);
-                IguanaY += (IguanaGround(floor) - IguanaY) * MathF.Min(1f, 12f * dt);
-                IguanaTurn = MathF.Sin(IguanaStride * MathF.PI) * 3.5f;
-                IguanaRise = 7.5f;
-                if(Rand() < 14f * dt)
-                    AddLoose(IguanaX - IguanaDir * Rand(6f, 22f) * Scale, IguanaY - Rand(1f, 5f) * Scale, -IguanaDir * Rand(20f, 90f) * Scale, -Rand(40f, 120f) * Scale, true);
+                _iguanaStride += speed * dt / (11f * dots);
+                gait = 1f;
+                lean = 2.2f * MathF.Sin(_iguanaStride * MathF.Tau * 2f);
+                head = 4f * MathF.Sin(_iguanaStride * MathF.Tau + 1.2f);
+                rise = 6.3f + 0.35f * MathF.Abs(MathF.Sin(_iguanaStride * MathF.Tau));
+                if(Rand() < 12f * dt)
+                    AddLoose(IguanaX - IguanaDir * Rand(4f, 16f) * dots, IguanaY + Rand(1f, 3f) * dots, -IguanaDir * Rand(20f, 90f) * Scale, -Rand(40f, 120f) * Scale, true, 0.2f);
 
-                if(IguanaX < floor.Left - 50f * Scale || IguanaX > floor.Right + 50f * Scale)
+                if(IguanaX < floor.Left - 40f * dots || IguanaX > floor.Right + 40f * dots)
+                {
                     IguanaState = 0;
+                    return;
+                }
                 break;
         }
+
+        _igLean.Step(lean, 160f, 17f, dt);
+        _igHead.Step(head, 190f, 19f, dt);
+        _igRise.Step(rise, 110f, 15f, dt);
+        _igTall.Step(1f, 260f, 13f, dt);
+        _igFlail.Step(flail, 60f, 13f, dt);
+        _igGait.Step(gait, 40f, 11f, dt);
+        _igSplay.Step(splay, 90f, 15f, dt);
+
+        // Each length of tail follows the one before it a little late, which is what makes it whip and sway.
+        for(int i = 0; i < 3; i++)
+        {
+            float wave = _igFlail.Value * 20f * MathF.Sin(t * 9f - i * 1f) + _igGait.Value * 13f * MathF.Sin(_iguanaStride * MathF.Tau - 0.6f - i * 1.1f);
+            _igTail[i].Step(tailUp * (i == 0 ? 1f : 0.6f) + wave, 120f - i * 25f, 12f - i * 2f, dt);
+        }
+
+        // Once it is down, it rides on the snow: its feet sink in a little way and its body follows the drift.
+        if(IguanaState != IguanaFalling)
+        {
+            float surface = IguanaSurface(floor, IguanaState != IguanaBuried);
+            _iguanaGround += (surface - _iguanaGround) * MathF.Min(1f, 7f * dt);
+            IguanaY = _iguanaGround - _igRise.Value * dots;
+        }
+
+        PoseIguana(t);
+    }
+
+    // Copies the springs out to the angles the overlay draws from.
+    void PoseIguana(float t)
+    {
+        IguanaLean = _igLean.Value;
+        IguanaHead = _igHead.Value;
+        IguanaTall = Math.Clamp(_igTall.Value, 0.6f, 1.3f);
+        IguanaWide = 1f + (1f - IguanaTall) * 0.6f;
+        for(int i = 0; i < 3; i++)
+            IguanaTail[i] = _igTail[i].Value;
+
+        // Legs: falling, each paddles at the air in its own time. Trotting, the legs at opposite corners
+        // move together, as a lizard's do. Sprawled in the snow, the front pair reach forward and the back pair trail.
+        for(int i = 0; i < 4; i++)
+        {
+            bool front = i < 2;
+            bool leads = i == 0 || i == 3;
+            float paddle = _igFlail.Value * 42f * MathF.Sin(t * 13f + i * 1.9f);
+            float step = _igGait.Value * 30f * MathF.Sin(_iguanaStride * MathF.Tau + (leads ? 0f : MathF.PI));
+            IguanaLegs[i] = paddle + step + _igSplay.Value * (front ? -38f : 34f) + (front ? -6f : 8f);
+        }
+    }
+
+    void NextIguanaStage(int stage)
+    {
+        IguanaState = stage;
+        _iguanaT = 0f;
+    }
+
+    // The moment it hits. It punches a hole in the drift, and the snow that was there goes up in the air.
+    void LandIguana(Ledge floor)
+    {
+        int n = floor.H.Length;
+        int middle = (int)(IguanaX - floor.Left);
+        int reach = (int)(17f * IguanaDots);
+        float moved = 0f;
+        for(int k = middle - reach; k <= middle + reach; k++)
+        {
+            if(k < 0 || k >= n)
+                continue;
+
+            float across = (k - middle) / (float)reach;
+            float taken = floor.H[k] * 0.6f * (1f - across * across);
+            floor.H[k] -= taken;
+            moved += taken;
+        }
+
+        floor.Active = 60;
+
+        // The deeper the snow it fell into, the bigger the burst.
+        int flakes = Math.Clamp(30 + (int)(moved / (9f * Scale * Scale)), 40, 150);
+        IguanaPuff(floor, flakes, 26f, 1f);
+
+        // From here its height is measured from the snow. Starting that measure at exactly where it is
+        // now, and still moving downward, carries the fall smoothly on into the hole.
+        _iguanaGround = IguanaSurface(floor);
+        _igRise.Set((_iguanaGround - IguanaY) / IguanaDots);
+        _igRise.Speed = -14f;
+        _igTall.Set(1f);
+        _igTall.Speed = -5f;        // it squashes as it lands, then springs back
+        NextIguanaStage(IguanaBuried);
     }
 
     // ---------------------------------------------------------------- flakes

@@ -416,6 +416,10 @@ internal sealed unsafe class Overlay : Form
             if(l.PenguinState != 0)
                 DrawPenguin(l);
 
+            // Likewise the iguana, which lands in the drift along the bottom of the screen.
+            if(sim.IguanaState != 0 && sim.IguanaFloor == l)
+                DrawIguana(sim, l);
+
             DrawLedge(l);
         }
 
@@ -427,8 +431,6 @@ internal sealed unsafe class Overlay : Form
             if(l.PlowActive)
                 DrawPlow(l);
         }
-
-        DrawIguana(sim, hidden);
 
         // The lights hang in front of the windows but behind the falling snow.
         if(_lightsOn)
@@ -963,18 +965,48 @@ internal sealed unsafe class Overlay : Form
         _px = null;
     }
 
-    PenguinPart[] _iguana = Array.Empty<PenguinPart>();
+    IguanaParts _iguana = new();
 
-    // The iguana: stiff while it falls and lies on its back, mid-stride once it is up and running.
-    void DrawIguana(Simulation sim, List<Rectangle> hidden)
+    // The iguana puppet: each piece is placed at its joint and turned, working outward from the body.
+    // It is drawn before the snow of the drift it is in, so the drift hides whatever is down in it.
+    void DrawIguana(Simulation sim, Ledge floor)
     {
-        Ledge? floor = sim.IguanaFloor;
-        if(sim.IguanaState == 0 || floor == null || _iguana.Length < 3 || IsHidden(hidden, (floor.Left + floor.Right) / 2, floor.Top - 1))
-            return;
+        IguanaParts parts = _iguana;
+        int dir = sim.IguanaDir;
+        bool flip = dir < 0;
+        float dots = IguanaArt.Size * _scale;
+        float wide = sim.IguanaWide, tall = sim.IguanaTall;
+        float lean = sim.IguanaLean;
 
-        PenguinPart picture = sim.IguanaState == Simulation.IguanaRunning ? _iguana[1 + ((int)sim.IguanaStride & 1)] : _iguana[0];
-        float y = sim.IguanaY - sim.IguanaRise * IguanaArt.Size * _scale - sim.IguanaLift;
-        BlitPart(picture, sim.IguanaX, y, sim.IguanaTurn, 1f, 1f, sim.IguanaDir < 0, floor, int.MaxValue);
+        // Turns a point measured from the middle of the body into where it is on screen.
+        float radians = lean * MathF.PI / 180f;
+        float cos = MathF.Cos(radians), sin = MathF.Sin(radians);
+        float JointX(float x, float y) => sim.IguanaX + dir * (x * wide * cos - y * tall * sin) * dots;
+        float JointY(float x, float y) => sim.IguanaY + (x * wide * sin + y * tall * cos) * dots;
+
+        float frontX = JointX(IguanaArt.FrontHipX, IguanaArt.HipY), frontY = JointY(IguanaArt.FrontHipX, IguanaArt.HipY);
+        float backX = JointX(IguanaArt.BackHipX, IguanaArt.HipY), backY = JointY(IguanaArt.BackHipX, IguanaArt.HipY);
+
+        // The legs on the far side first, since the body hides the tops of them.
+        BlitPart(parts.FarLeg, frontX + dir * 1.2f * dots, frontY, lean + sim.IguanaLegs[1], 1f, 1f, flip, floor, int.MaxValue);
+        BlitPart(parts.FarLeg, backX + dir * 1.2f * dots, backY, lean + sim.IguanaLegs[3], 1f, 1f, flip, floor, int.MaxValue);
+
+        // The tail, from its tip inward, so that each length tucks under the one ahead of it.
+        float a1 = lean + sim.IguanaTail[0], a2 = a1 + sim.IguanaTail[1], a3 = a2 + sim.IguanaTail[2];
+        float x1 = JointX(IguanaArt.TailX, IguanaArt.TailY), y1 = JointY(IguanaArt.TailX, IguanaArt.TailY);
+        float length = IguanaArt.TailLength * dots;
+        float x2 = x1 - dir * MathF.Cos(a1 * MathF.PI / 180f) * length, y2 = y1 - MathF.Sin(a1 * MathF.PI / 180f) * length;
+        float x3 = x2 - dir * MathF.Cos(a2 * MathF.PI / 180f) * length, y3 = y2 - MathF.Sin(a2 * MathF.PI / 180f) * length;
+        BlitPart(parts.Tail3, x3, y3, a3, 1f, 1f, flip, floor, int.MaxValue);
+        BlitPart(parts.Tail2, x2, y2, a2, 1f, 1f, flip, floor, int.MaxValue);
+        BlitPart(parts.Tail1, x1, y1, a1, 1f, 1f, flip, floor, int.MaxValue);
+
+        BlitPart(parts.Head, JointX(IguanaArt.NeckX, IguanaArt.NeckY), JointY(IguanaArt.NeckX, IguanaArt.NeckY), lean + sim.IguanaHead, 1f, 1f, flip, floor, int.MaxValue);
+        BlitPart(parts.Body, sim.IguanaX, sim.IguanaY, lean, wide, tall, flip, floor, int.MaxValue);
+
+        // And the near legs over the top.
+        BlitPart(parts.Leg, frontX, frontY, lean + sim.IguanaLegs[0], 1f, 1f, flip, floor, int.MaxValue);
+        BlitPart(parts.Leg, backX, backY, lean + sim.IguanaLegs[2], 1f, 1f, flip, floor, int.MaxValue);
     }
 
     // ---------------------------------------------------------------- Christmas lights

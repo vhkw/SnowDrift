@@ -20,7 +20,7 @@ While the screen is frozen the frost takes the mouse, so nothing underneath can 
 
 "Christmas lights" in the tray menu hangs a string of twinkling coloured bulbs along the top of each monitor. The choice is remembered.
 
-Once in a long while (every ten to twenty minutes) a cold-stunned iguana drops from the top of the screen, as they do from the trees in Key West on a cold morning. It lands on its back in the snow, lies there a few seconds, then thaws, rolls over and runs off. "Drop an iguana" in the tray menu sends one straight away.
+Once in a long while (every ten to twenty minutes) a cold-stunned iguana drops from the top of the screen, as they do from the trees in Key West on a cold morning. It lands belly-first in the snow, which flies up all around it, then climbs out of the hole it has made, shakes itself off, has a look about and trots away. "Drop an iguana" in the tray menu sends one straight away.
 
 ## Settings
 
