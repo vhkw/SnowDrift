@@ -86,6 +86,8 @@ internal sealed class Ledge
     public int PenguinDir = 1;                   // 1 = heading right, -1 = heading left
     public float PenguinT;                       // seconds spent in the current stage
     public float PenguinCarried;                 // snow scooped up and not yet set down ahead of it
+    public float PenguinSpeed;                   // how fast it is moving, in pixels per second
+    public float PenguinPhase;                   // where it is in its step, so the feet keep pace with the ground
     public ShakeDetector ShakeX, ShakeY;
 
     // Snowplow. Only floors have one.
@@ -133,13 +135,18 @@ internal sealed class Simulation
 
     // The stages of a penguin's visit, in order, and how long the timed ones last.
     public const int PenguinRising = 1;     // pops up out of the snow
-    public const int PenguinWaddling = 2;   // takes a few steps
-    public const int PenguinSliding = 3;    // belly-slides the length of the window, pushing the snow
-    public const int PenguinShaking = 4;    // stands up at the far end and shakes itself off
-    public const int PenguinLeaving = 5;    // drops back out of sight
+    public const int PenguinWaddling = 2;   // takes a few slow steps
+    public const int PenguinRunning = 3;    // breaks into a run, getting faster
+    public const int PenguinDiving = 4;     // throws itself forward onto its belly
+    public const int PenguinSliding = 5;    // slides the rest of the window, pushing the snow
+    public const int PenguinGettingUp = 6;  // gets back on its feet at the far end
+    public const int PenguinShaking = 7;    // shakes itself off
+    public const int PenguinLeaving = 8;    // drops back out of sight
     public const float PenguinRiseTime = 0.45f;
-    const float PenguinWaddleTime = 0.9f;
+    public const float PenguinDiveTime = 0.3f;
+    const float PenguinWaddleTime = 0.7f;
     const float PenguinShakeTime = 0.7f;
+    const float PenguinTopSpeed = 270f;     // pixels per second at 100% scaling
     const float PenguinAt = 0.5f;           // a penguin comes when a window's drift averages this share of its maximum
 
     readonly Dictionary<IntPtr, Ledge> _byWindow = new();
@@ -742,13 +749,15 @@ internal sealed class Simulation
     {
         // Needs a window wide enough to be worth a run-up.
         int n = l.H.Length;
-        if(l.PenguinState != 0 || n < (int)(220f * Scale))
+        if(l.PenguinState != 0 || n < (int)(320f * Scale))
             return;
 
         float inset = 22f * Scale;
         l.PenguinState = PenguinRising;
         l.PenguinT = 0f;
         l.PenguinCarried = 0f;
+        l.PenguinSpeed = 0f;
+        l.PenguinPhase = 0f;
         l.PenguinPos = l.PenguinDir > 0 ? inset : n - 1 - inset;
     }
 
@@ -783,6 +792,8 @@ internal sealed class Simulation
 
         int dir = l.PenguinDir;
         float body = PenguinArt.SlideWidth * PenguinArt.Size * Scale;
+        float reach = body * 0.6f;      // how far ahead of its feet its nose ends up once it is lying down
+        float end = dir > 0 ? n - 1 - 14f * Scale : 14f * Scale;
         l.PenguinT += dt;
 
         switch(l.PenguinState)
@@ -793,18 +804,35 @@ internal sealed class Simulation
                 break;
 
             case PenguinWaddling:
-                l.PenguinPos += dir * 38f * Scale * dt;
+                l.PenguinSpeed = 38f * Scale;
+                StepPenguin(l, dt, 11f);
+                KickSnow(l);
                 if(l.PenguinT >= PenguinWaddleTime)
+                    NextPenguinStage(l, PenguinRunning);
+                break;
+
+            case PenguinRunning:
+                // Picks up speed, then dives once it is going flat out or is running out of window.
+                l.PenguinSpeed = MathF.Min(PenguinTopSpeed * Scale, l.PenguinSpeed + 300f * Scale * dt);
+                StepPenguin(l, dt, 26f);
+                KickSnow(l);
+                if(l.PenguinSpeed >= PenguinTopSpeed * Scale || (end - l.PenguinPos) * dir < reach + 110f * Scale)
+                    NextPenguinStage(l, PenguinDiving);
+                break;
+
+            case PenguinDiving:
+                StepPenguin(l, dt, 26f);
+                KickSnow(l);
+                if(l.PenguinT >= PenguinDiveTime)
                 {
-                    // Flop forward: from here on the position is the tip of its nose.
-                    l.PenguinPos += dir * body / 2f;
+                    // Landed on its belly: from here on the position is the tip of its nose.
+                    l.PenguinPos += dir * reach;
                     NextPenguinStage(l, PenguinSliding);
                 }
                 break;
 
             case PenguinSliding:
-                float end = dir > 0 ? n - 1 - 14f * Scale : 14f * Scale;
-                l.PenguinPos += dir * 230f * Scale * dt;
+                l.PenguinPos += dir * l.PenguinSpeed * dt;
                 bool arrived = dir > 0 ? l.PenguinPos >= end : l.PenguinPos <= end;
                 if(arrived)
                     l.PenguinPos = end;
@@ -812,9 +840,14 @@ internal sealed class Simulation
                 PushSnow(l, body, arrived);
                 if(arrived)
                 {
-                    l.PenguinPos -= dir * body / 2f;
-                    NextPenguinStage(l, PenguinShaking);
+                    l.PenguinPos -= dir * reach;
+                    NextPenguinStage(l, PenguinGettingUp);
                 }
+                break;
+
+            case PenguinGettingUp:
+                if(l.PenguinT >= PenguinDiveTime)
+                    NextPenguinStage(l, PenguinShaking);
                 break;
 
             case PenguinShaking:
@@ -833,6 +866,50 @@ internal sealed class Simulation
         }
 
         l.PenguinPos = Math.Clamp(l.PenguinPos, 0f, n - 1);
+    }
+
+    // On its feet, the penguin kicks the snow out from behind it as it goes, so the stretch it walks and
+    // runs over is cleared as well as the stretch it slides over. It stays standing on the snow just ahead.
+    void KickSnow(Ledge l)
+    {
+        int n = l.H.Length;
+        int dir = l.PenguinDir;
+        int heel = (int)(l.PenguinPos - dir * 6f * Scale);
+        int from = dir > 0 ? 0 : Math.Clamp(heel, 0, n - 1);
+        int to = dir > 0 ? Math.Clamp(heel, 0, n - 1) : n - 1;
+        float residue = 1f * Scale;
+        float flake = 9f * Scale * Scale;
+
+        for(int k = from; k <= to; k++)
+        {
+            if(l.H[k] > residue)
+            {
+                l.PenguinCarried += l.H[k] - residue;
+                l.H[k] = residue;
+            }
+        }
+
+        bool hidden = l.Covered[Math.Clamp(heel, 0, n - 1)];
+        for(int i = 0; i < 5 && l.PenguinCarried >= flake; i++)
+        {
+            l.PenguinCarried -= flake;
+            if(!hidden)
+                AddLoose(l.Left + heel - dir * Rand(0f, 10f) * Scale, l.Top - Rand(2f, 10f) * Scale, -dir * Rand(30f, 150f) * Scale, -Rand(50f, 170f) * Scale, true, 0.15f, l.Hwnd);
+        }
+
+        if(l.PenguinCarried > 60f * flake)
+            l.PenguinCarried = 60f * flake;
+
+        l.Active = 40;
+    }
+
+    // Moves the penguin on its feet. "stride" is the ground covered by one full step cycle, which keeps
+    // the feet in time with how fast it is going instead of sliding over the snow.
+    void StepPenguin(Ledge l, float dt, float stride)
+    {
+        float distance = l.PenguinSpeed * dt;
+        l.PenguinPos += l.PenguinDir * distance;
+        l.PenguinPhase += MathF.Tau * distance / (stride * PenguinArt.Size * Scale);
     }
 
     static void NextPenguinStage(Ledge l, int stage)

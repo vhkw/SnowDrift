@@ -13,18 +13,61 @@ internal static class PenguinArt
     public const float SlideWidth = 26f;
     public const float SlideHeight = 12f;
 
+    // The moving poses share one canvas. PoseAnchor is where the penguin's feet meet the ground on it.
+    public const float PoseWidth = 36f;
+    public const float PoseHeight = 28f;
+    public const float PoseAnchor = 15f;
+    public const int WalkFrames = 4;
+    public const int RunFrames = 6;
+    public const int DiveFrames = 3;
+
     public static uint[] BuildStanding(float scale, out int width, out int height)
     {
-        return Rasterize(StandWidth, StandHeight, scale * Size, true, out width, out height);
+        return Rasterize(StandWidth, StandHeight, scale * Size, Standing, out width, out height);
     }
 
     public static uint[] BuildSliding(float scale, out int width, out int height)
     {
-        return Rasterize(SlideWidth, SlideHeight, scale * Size, false, out width, out height);
+        return Rasterize(SlideWidth, SlideHeight, scale * Size, Sliding, out width, out height);
     }
 
-    // Returns the pose as pixels in the form the overlay uses (colour already multiplied by transparency).
-    static uint[] Rasterize(float gridWidth, float gridHeight, float scale, bool standing, out int width, out int height)
+    // The frames of the run-up, in order: walking, then running, then diving forward onto its belly.
+    public static uint[][] BuildPoses(float scale, out int width, out int height)
+    {
+        width = 0;
+        height = 0;
+        List<uint[]> frames = new();
+
+        // Walking: upright, small steps, rocking a little.
+        for(int i = 0; i < WalkFrames; i++)
+        {
+            float phase = MathF.Tau * i / WalkFrames;
+            float tilt = 2f + 5f * MathF.Sin(phase);
+            float wing = 8f * MathF.Sin(phase);
+            frames.Add(Rasterize(PoseWidth, PoseHeight, scale * Size, (x, y) => Pose(x, y, tilt, phase, 2f, 0.9f, wing, false), out width, out height));
+        }
+
+        // Running: leaning into it, long strides, flippers swept back.
+        for(int i = 0; i < RunFrames; i++)
+        {
+            float phase = MathF.Tau * i / RunFrames;
+            float wing = 55f + 12f * MathF.Sin(phase);
+            frames.Add(Rasterize(PoseWidth, PoseHeight, scale * Size, (x, y) => Pose(x, y, 24f, phase, 4.6f, 2.8f, wing, false), out width, out height));
+        }
+
+        // Diving: tipping from a lean to flat out.
+        float[] tilts = { 45f, 64f, 82f };
+        for(int i = 0; i < DiveFrames; i++)
+        {
+            float tilt = tilts[i];
+            frames.Add(Rasterize(PoseWidth, PoseHeight, scale * Size, (x, y) => Pose(x, y, tilt, 0f, 0f, 0f, 70f, true), out width, out height));
+        }
+
+        return frames.ToArray();
+    }
+
+    // Returns a picture as pixels in the form the overlay uses. "sample" gives the colour at a point of the grid.
+    static uint[] Rasterize(float gridWidth, float gridHeight, float scale, Func<float, float, uint> sample, out int width, out int height)
     {
         width = (int)MathF.Ceiling(gridWidth * scale);
         height = (int)MathF.Ceiling(gridHeight * scale);
@@ -41,9 +84,7 @@ internal static class PenguinArt
                 {
                     for(int sx = 0; sx < n; sx++)
                     {
-                        float x = (px + (sx + 0.5f) / n) / scale;
-                        float y = (py + (sy + 0.5f) / n) / scale;
-                        uint c = standing ? Standing(x, y) : Sliding(x, y);
+                        uint c = sample((px + (sx + 0.5f) / n) / scale, (py + (sy + 0.5f) / n) / scale);
                         if(c == 0)
                             continue;
 
@@ -99,8 +140,18 @@ internal static class PenguinArt
         return !(negative && positive);
     }
 
-    // Standing pose on a 16 x 22 grid. Front-most shapes come first.
+    // Standing pose on a 16 x 22 grid: the body with its feet planted side by side.
     static uint Standing(float x, float y)
+    {
+        if(Oval(x, y, 6.2f, 21.1f, 2.5f, 0.9f) || Oval(x, y, 10.6f, 21.1f, 2.5f, 0.9f))
+            return Orange;
+
+        return Body(x, y, 0f);
+    }
+
+    // The penguin without its feet, on the same 16 x 22 grid. Front-most shapes come first.
+    // "wing" is how far the flipper is swept back, in degrees.
+    static uint Body(float x, float y, float wing)
     {
         if(Oval(x, y, 10.7f, 5.0f, 0.75f, 0.75f))
             return Eye;
@@ -108,20 +159,58 @@ internal static class PenguinArt
             return Orange;
         if(Oval(x, y, 10.2f, 5.9f, 2.7f, 2.5f))
             return White;
-        if(Oval(x, y, 6.2f, 21.1f, 2.5f, 0.9f) || Oval(x, y, 10.6f, 21.1f, 2.5f, 0.9f))
-            return Orange;
-        if(Oval(x, y, 4.4f, 13f, 1.5f, 5f))
+
+        // The flipper hangs from the shoulder and swings about it.
+        float radians = wing * MathF.PI / 180f;
+        float wx = x - 4.6f;
+        float wy = y - 9f;
+        float fx = wx * MathF.Cos(radians) + wy * MathF.Sin(radians);
+        float fy = -wx * MathF.Sin(radians) + wy * MathF.Cos(radians);
+        if(Oval(fx, fy, 0f, 4f, 1.5f, 5f))
             return Wing;
+        if(wing != 0f && Oval(fx, fy, 0f, 4f, 2.1f, 5.6f))
+            return Rim;
+
         if(Oval(x, y, 9.2f, 14f, 4.3f, 6.4f))
             return White;
         if(Oval(x, y, 8.6f, 5.6f, 4.7f, 4.7f))
             return Dark;
         if(Oval(x, y, 8f, 13f, 6f, 8.2f))
             return Dark;
-        if(Oval(x, y, 8.6f, 5.6f, 5.3f, 5.3f) || Oval(x, y, 8f, 13f, 6.6f, 8.8f) || Oval(x, y, 4.4f, 13f, 2.1f, 5.6f))
+        if(Oval(x, y, 8.6f, 5.6f, 5.3f, 5.3f) || Oval(x, y, 8f, 13f, 6.6f, 8.8f) || Oval(fx, fy, 0f, 4f, 2.1f, 5.6f))
             return Rim;
 
         return 0;
+    }
+
+    // One frame of movement on the 36 x 28 pose canvas. The body is tipped forward by "tilt" degrees about
+    // its hips. With free feet, "phase" says where in the step it is, "stride" how far each foot reaches
+    // and "lift" how high it comes off the ground. In a dive the feet stay attached and trail behind.
+    static uint Pose(float x, float y, float tilt, float phase, float stride, float lift, float wing, bool feetAttached)
+    {
+        if(!feetAttached)
+        {
+            for(int i = 0; i < 2; i++)
+            {
+                float step = phase + i * MathF.PI;
+                float footX = PoseAnchor + 0.3f + MathF.Sin(step) * stride;
+                float footY = 27.1f - MathF.Max(0f, MathF.Cos(step)) * lift;
+                if(Oval(x, y, footX, footY, 2.5f, 0.9f))
+                    return Orange;
+            }
+        }
+
+        // Turn the point back by the tilt, which gives where it falls on the upright body.
+        float radians = tilt * MathF.PI / 180f;
+        float dx = x - PoseAnchor;
+        float dy = y - 21f;
+        float bx = 8f + dx * MathF.Cos(radians) + dy * MathF.Sin(radians);
+        float by = 15f - dx * MathF.Sin(radians) + dy * MathF.Cos(radians);
+
+        if(feetAttached && (Oval(bx, by, 6.2f, 21.1f, 2.5f, 0.9f) || Oval(bx, by, 10.6f, 21.1f, 2.5f, 0.9f)))
+            return Orange;
+
+        return Body(bx, by, wing);
     }
 
     // Belly-sliding pose on a 26 x 12 grid, head first.
