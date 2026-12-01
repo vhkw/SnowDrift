@@ -88,6 +88,7 @@ internal sealed class Ledge
     public float PenguinCarried;                 // snow scooped up and not yet set down ahead of it
     public float PenguinSpeed;                   // how fast it is moving, in pixels per second
     public float PenguinPhase;                   // where it is in its step, so the feet keep pace with the ground
+    public int PenguinFrom, PenguinTo;           // the stretch of the ledge it has to itself, first and last column
     public ShakeDetector ShakeX, ShakeY;
 
     // Snowplow. Only floors have one.
@@ -151,6 +152,7 @@ internal sealed class Simulation
     public const float PenguinFallTime = 0.75f;
     public const float PenguinFallHold = 0.45f;     // share of the fall spent tipping over before it sinks from view
     const float PenguinWaddleTime = 0.7f;
+    const float PenguinRunway = 560f;       // shortest clear stretch of window top worth a visit, in pixels at 100% scaling
     const float PenguinAt = 0.5f;           // a penguin comes when a window's drift averages this share of its maximum
 
     readonly Dictionary<IntPtr, Ledge> _byWindow = new();
@@ -764,9 +766,7 @@ internal sealed class Simulation
 
     void StartPenguin(Ledge l)
     {
-        // Needs a window wide enough to be worth a run-up.
-        int n = l.H.Length;
-        if(l.PenguinState != 0 || n < (int)(320f * Scale))
+        if(l.PenguinState != 0 || !FindRunway(l, out int from, out int to))
             return;
 
         float inset = 22f * Scale;
@@ -775,7 +775,39 @@ internal sealed class Simulation
         l.PenguinCarried = 0f;
         l.PenguinSpeed = 0f;
         l.PenguinPhase = 0f;
-        l.PenguinPos = l.PenguinDir > 0 ? inset : n - 1 - inset;
+        l.PenguinFrom = from;
+        l.PenguinTo = to;
+        l.PenguinPos = l.PenguinDir > 0 ? from + inset : to - inset;
+    }
+
+    // Finds the penguin's runway: the longest stretch of the window top with no other window in front
+    // of it. It needs room to walk, run, dive and still have a decent slide, so a stretch shorter than
+    // that is not worth a visit, and false is returned.
+    bool FindRunway(Ledge l, out int from, out int to)
+    {
+        from = 0;
+        to = -1;
+        int start = -1;
+        int n = l.H.Length;
+
+        for(int k = 0; k <= n; k++)
+        {
+            bool open = k < n && !l.Covered[k];
+            if(open && start < 0)
+                start = k;
+            else if(!open && start >= 0)
+            {
+                if(k - start > to - from + 1)
+                {
+                    from = start;
+                    to = k - 1;
+                }
+
+                start = -1;
+            }
+        }
+
+        return to - from + 1 >= (int)(PenguinRunway * Scale);
     }
 
     void RunPenguin(Ledge l, float dt)
@@ -786,31 +818,28 @@ internal sealed class Simulation
 
         if(l.PenguinState == 0)
         {
-            if(!AutoPenguin)
+            if(!AutoPenguin || !FindRunway(l, out int from, out int to))
                 return;
 
-            // Time for a visit once the part of the drift that is in view is deep enough on average.
+            // Time for a visit once the drift along the runway is deep enough on average.
             float total = 0f;
-            int open = 0;
-            for(int k = 0; k < n; k++)
-            {
-                if(!l.Covered[k])
-                {
-                    total += l.H[k];
-                    open++;
-                }
-            }
+            for(int k = from; k <= to; k++)
+                total += l.H[k];
 
-            if(open >= n * 0.6f && total / open >= PenguinAt * l.MaxH)
+            if(total / (to - from + 1) >= PenguinAt * l.MaxH)
                 StartPenguin(l);
 
             return;
         }
 
+        // If the window has been made narrower mid-visit, the runway shrinks with it.
+        l.PenguinTo = Math.Min(l.PenguinTo, n - 1);
+        l.PenguinFrom = Math.Min(l.PenguinFrom, l.PenguinTo);
+
         int dir = l.PenguinDir;
         float body = PenguinArt.SlideWidth * PenguinArt.Size * Scale;
         float reach = body * 0.6f;      // how far ahead of its feet its nose ends up once it is lying down
-        float end = dir > 0 ? n - 1 - 14f * Scale : 14f * Scale;
+        float end = dir > 0 ? l.PenguinTo - 14f * Scale : l.PenguinFrom + 14f * Scale;
         l.PenguinT += dt;
 
         switch(l.PenguinState)
@@ -903,8 +932,8 @@ internal sealed class Simulation
         int n = l.H.Length;
         int dir = l.PenguinDir;
         int heel = (int)(l.PenguinPos - dir * 6f * Scale);
-        int from = dir > 0 ? 0 : Math.Clamp(heel, 0, n - 1);
-        int to = dir > 0 ? Math.Clamp(heel, 0, n - 1) : n - 1;
+        int from = dir > 0 ? l.PenguinFrom : Math.Clamp(heel, 0, n - 1);
+        int to = dir > 0 ? Math.Clamp(heel, 0, n - 1) : l.PenguinTo;
         float residue = 1f * Scale;
         float flake = 9f * Scale * Scale;
 
@@ -970,8 +999,8 @@ internal sealed class Simulation
 
         if(atEnd)
         {
-            // Everything still ahead of it, plus what it is carrying, goes over the end of the window.
-            for(int k = front + dir; k >= 0 && k < n; k += dir)
+            // Everything still ahead of it on its runway, plus what it is carrying, goes over the end.
+            for(int k = front + dir; k >= l.PenguinFrom && k <= l.PenguinTo; k += dir)
             {
                 l.PenguinCarried += l.H[k];
                 l.H[k] = 0f;
