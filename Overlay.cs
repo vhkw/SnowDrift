@@ -988,7 +988,7 @@ internal sealed unsafe class Overlay : Form
     // Snowballs in the air: a white ball with a blue-grey edge and shadow side, so it shows on any background.
     void DrawSnowballs(Simulation sim, List<Rectangle> hidden)
     {
-        float r = 3.4f * _scale;
+        float r = 4.2f * _scale;
         foreach(Simulation.Snowball ball in sim.Snowballs)
         {
             if(IsHidden(hidden, (int)ball.X, (int)ball.Y))

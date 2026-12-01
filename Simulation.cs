@@ -505,13 +505,31 @@ internal sealed class Simulation
         tx += from.Dir * off;
         ty -= 3f * dots;
 
-        // A longer throw is given longer in the air, which makes it a higher lob.
-        float time = Math.Clamp(MathF.Abs(tx - x) / (430f * Scale), 0.55f, 1.25f);
+        // Thrown hard and fairly flat, so the ball stays down where the penguins are and can be followed
+        // by eye. A longer throw is given a little longer in the air, which lifts it into a low arc.
+        float gravity = SnowballGravity * Scale;
+        float time = Math.Clamp(MathF.Abs(tx - x) / (820f * Scale), 0.3f, 0.75f);
+
+        // It must also stay on the screen: if the arc would carry it off the top, it is thrown flatter still.
+        float ceiling = 0f;
+        foreach(Rectangle screen in _screens)
+        {
+            if(x >= screen.Left && x < screen.Right)
+                ceiling = screen.Top + 14f * Scale;
+        }
+
+        float up = (ty - y) / time - 0.5f * gravity * time;
+        for(int i = 0; i < 16 && time > 0.2f && up < 0f && y - up * up / (2f * gravity) < ceiling; i++)
+        {
+            time *= 0.9f;
+            up = (ty - y) / time - 0.5f * gravity * time;
+        }
+
         Snowball ball = default;
         ball.X = x;
         ball.Y = y;
         ball.Vx = (tx - x) / time;
-        ball.Vy = (ty - y) / time - 0.5f * SnowballGravity * Scale * time;
+        ball.Vy = up;
         ball.Target = target;
         Snowballs.Add(ball);
     }
