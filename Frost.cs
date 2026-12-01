@@ -16,6 +16,7 @@ internal sealed class Frost
 
     readonly int _w, _h;
     readonly float _scale;
+    readonly float[] _streaks = new float[64];      // for each narrow lane across the blade, how much frost one pass leaves behind
     float _grown = -1f;
 
     public bool Gone => Target <= 0f && _grown <= 0f;
@@ -31,6 +32,11 @@ internal sealed class Frost
         Array.Fill(Left, (byte)255);
 
         Random rng = new Random();
+
+        // A scraper never takes everything in one pass: it leaves thin lines of frost where the blade did
+        // not quite bear down. About one lane in five keeps some.
+        for(int i = 0; i < _streaks.Length; i++)
+            _streaks[i] = rng.NextDouble() < 0.2 ? 0.25f + 0.4f * (float)rng.NextDouble() : 0f;
 
         // Large soft blotches, so the haze is not the same thickness everywhere.
         int cell = Math.Max(8, (int)(110f * scale));
@@ -145,9 +151,13 @@ internal sealed class Frost
         return (a << 24) | ((((shade >> 16) & 0xFF) * left / 255u) << 16) | ((((shade >> 8) & 0xFF) * left / 255u) << 8) | ((shade & 0xFF) * left / 255u);
     }
 
-    // Scrapes the frost away along the line the scraper has just been dragged. Returns how much came off,
-    // as a rough count of shavings, and gives the area of the screen that now needs repainting.
-    public int Scrape(float fromX, float fromY, float toX, float toY, out Rectangle touched)
+    // Scrapes the frost away where the scraper has just been pushed, from one point to the next.
+    // The blade is a straight edge of the given half-width, held square to the direction of travel, so it
+    // clears a flat-ended band and not a round blob. One pass leaves thin streaks of frost running along
+    // the stroke, and the sides of the band are chipped. "stroke" changes with each new press of the
+    // button, which moves the streaks, so going over the same patch again cleans most of them off.
+    // Returns how much came off, as a rough count of shavings, and the area that now needs repainting.
+    public int Scrape(float fromX, float fromY, float toX, float toY, float half, int stroke, out Rectangle touched)
     {
         touched = Rectangle.Empty;
         float dx = toX - fromX, dy = toY - fromY;
@@ -155,48 +165,56 @@ internal sealed class Frost
         if(distance < 0.5f || _grown < 0.35f)
             return 0;
 
-        float radius = 26f * _scale;
-        float core = radius * 0.55f;                // inside this it is scraped clean
-        int steps = Math.Clamp((int)(distance / (radius * 0.4f)) + 1, 1, 60);
+        float ux = dx / distance, uy = dy / distance;   // the way the scraper is travelling
+        float nx = -uy, ny = ux;                        // along the blade's edge
+        float thick = 3f * _scale;                      // the blade reaches this far ahead of and behind the pointer
+        float lane = 2.2f * _scale;                     // width of one streak
+        float chip = 3.5f * _scale;                     // how far in from each side the chipping reaches
+
+        float reach = half + thick + 2f;
+        int x0 = Math.Max(0, (int)(Math.Min(fromX, toX) - reach)), x1 = Math.Min(_w - 1, (int)(Math.Max(fromX, toX) + reach));
+        int y0 = Math.Max(0, (int)(Math.Min(fromY, toY) - reach)), y1 = Math.Min(_h - 1, (int)(Math.Max(fromY, toY) + reach));
         long removed = 0;
 
-        for(int s = 1; s <= steps; s++)
+        for(int y = y0; y <= y1; y++)
         {
-            float cx = fromX + dx * s / steps, cy = fromY + dy * s / steps;
-            int x0 = Math.Max(0, (int)(cx - radius)), x1 = Math.Min(_w - 1, (int)(cx + radius));
-            int y0 = Math.Max(0, (int)(cy - radius)), y1 = Math.Min(_h - 1, (int)(cy + radius));
-
-            for(int y = y0; y <= y1; y++)
+            float py = y + 0.5f - fromY;
+            for(int x = x0; x <= x1; x++)
             {
-                for(int x = x0; x <= x1; x++)
+                float px = x + 0.5f - fromX;
+                float along = px * ux + py * uy;
+                if(along < -thick || along > distance + thick)
+                    continue;
+
+                float across = px * nx + py * ny;
+                float off = MathF.Abs(across);
+                if(off > half)
+                    continue;
+
+                float keep = _streaks[((int)((across + half) / lane) + stroke * 7) & 63];
+                if(off > half - chip)
                 {
-                    float ox = x - cx, oy = y - cy;
-                    float d = MathF.Sqrt(ox * ox + oy * oy);
-                    if(d >= radius)
-                        continue;
-
-                    // Clean in the middle of the stroke, with a ragged, chipped edge.
-                    float keep = d <= core ? 0f : (d - core) / (radius - core);
                     float grit = (((x * 73856093) ^ (y * 19349663)) & 255) / 255f;
-                    keep = Math.Clamp(keep * keep + (grit - 0.5f) * 0.5f * keep, 0f, 1f);
+                    keep = MathF.Max(keep, (off - (half - chip)) / chip * (0.4f + 1.2f * grit));
+                }
 
-                    int i = y * _w + x;
-                    byte before = Left[i];
-                    byte after = (byte)(before * keep);
-                    if(after < before)
-                    {
-                        removed += before - after;
-                        Left[i] = after;
-                    }
+                if(keep >= 1f)
+                    continue;
+
+                int i = y * _w + x;
+                byte before = Left[i];
+                byte after = (byte)(before * keep);
+                if(after < before)
+                {
+                    removed += before - after;
+                    Left[i] = after;
                 }
             }
         }
 
-        int left = (int)(Math.Min(fromX, toX) - radius) - 1, top = (int)(Math.Min(fromY, toY) - radius) - 1;
-        int right = (int)(Math.Max(fromX, toX) + radius) + 2, bottom = (int)(Math.Max(fromY, toY) + radius) + 2;
-        touched = Rectangle.FromLTRB(left, top, right, bottom);
+        touched = Rectangle.FromLTRB(x0 - 1, y0 - 1, x1 + 2, y1 + 2);
 
-        return (int)Math.Min(6, removed / (long)(255f * radius * radius * 0.35f));
+        return (int)Math.Min(12, removed / (long)(255f * half * 6f * _scale));
     }
 
     static float Smooth(float t)

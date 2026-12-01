@@ -749,21 +749,30 @@ internal sealed class Simulation
         return needed;
     }
 
-    // Lets a few shavings of frost fall from where the cursor has just scraped. They fade out in the air.
-    public void Shavings(float x, float y, int count)
+    // Throws off shavings of frost from a scraper's blade. (x, y) is the middle of the blade's edge,
+    // (dirX, dirY) the way it is being pushed, and "half" half the blade's width. The shavings start
+    // along the edge, are shoved ahead of it and squeezed out toward its ends, then drop under their own
+    // weight and fade.
+    public void Shavings(float x, float y, int count, float dirX, float dirY, float half)
     {
+        float nx = -dirY, ny = dirX;
         for(int i = 0; i < count && FlakeCount < MaxFlakes; i++)
         {
+            float side = Rand(-1f, 1f);
+            float ahead = Rand(0f, 6f) * Scale;
+            float push = Rand(40f, 170f) * Scale;
+            float squeeze = side * Rand(20f, 110f) * Scale;
+
             Flake f = default;
-            f.X = x + Rand(-8f, 8f) * Scale;
-            f.Y = y + Rand(-6f, 6f) * Scale;
-            f.Vx = Rand(-70f, 70f) * Scale;
-            f.Vy = Rand(-40f, 60f) * Scale;
-            f.Term = Rand(120f, 200f) * Scale;
+            f.X = x + nx * side * half + dirX * ahead;
+            f.Y = y + ny * side * half + dirY * ahead;
+            f.Vx = dirX * push + nx * squeeze;
+            f.Vy = dirY * push + ny * squeeze - Rand(0f, 40f) * Scale;
+            f.Term = Rand(260f, 420f) * Scale;
             f.Phase = Rand(0f, MathF.Tau);
-            f.Sway = 0.2f;
-            f.Sprite = (byte)_rng.Next(0, 3);
-            f.Alpha = (byte)Rand(170f, 240f);
+            f.Sway = 0.1f;
+            f.Sprite = (byte)_rng.Next(0, 4);
+            f.Alpha = 255;
             f.Fading = true;
             Flakes[FlakeCount++] = f;
         }

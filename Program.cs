@@ -204,9 +204,10 @@ internal sealed class SnowApp : ApplicationContext
             _freezeItem.Checked = false;
 
         // Whatever frost has been scraped off since the last frame falls away as shavings.
-        int shavings = _overlay.TakeShavings(out Point scraped);
+        _overlay.Pointer = pointer;
+        int shavings = _overlay.TakeShavings(out Point blade, out float pushX, out float pushY, out float half);
         if(shavings > 0)
-            _sim.Shavings(scraped.X, scraped.Y, shavings);
+            _sim.Shavings(blade.X, blade.Y, shavings, pushX, pushY, half);
 
         _sim.Step(dt, _tracker.Windows, _origin, pointer);
         _overlay.Render(_sim, _fullScreen);

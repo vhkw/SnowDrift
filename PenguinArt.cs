@@ -96,7 +96,7 @@ internal static class PenguinArt
 
     // Paints the part of the grid between the given edges. "sample" gives the colour at a point of the
     // grid, or 0 for empty space. (pivotX, pivotY) is the grid point the finished piece will turn about.
-    static PenguinPart Paint(float left, float top, float right, float bottom, float pivotX, float pivotY, float dots, Func<float, float, uint> sample)
+    internal static PenguinPart Paint(float left, float top, float right, float bottom, float pivotX, float pivotY, float dots, Func<float, float, uint> sample)
     {
         PenguinPart part = new PenguinPart();
         part.Width = (int)MathF.Ceiling((right - left) * dots);
@@ -140,7 +140,7 @@ internal static class PenguinArt
         return part;
     }
 
-    static uint Rgb(int r, int g, int b)
+    internal static uint Rgb(int r, int g, int b)
     {
         return 0xFF000000u | ((uint)r << 16) | ((uint)g << 8) | (uint)b;
     }

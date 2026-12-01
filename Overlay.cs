@@ -20,10 +20,15 @@ internal sealed unsafe class Overlay : Form
     PenguinParts _penguin = new();
     Frost? _frost;
     bool _repaintFrost;
-    Cursor? _scraper;
+    // The ice scraper. The real pointer is hidden while the screen is frozen and this is drawn in its place.
+    public Point Pointer;               // where the mouse is, in overlay pixels; set by the app every frame
+    PenguinPart _scraperPart = new();
+    Cursor? _blank;
     bool _scraping;
-    Point _scrapeFrom, _shavingsAt;
-    int _shavings;
+    Point _scrapeFrom;
+    float _pushX = -0.7071f, _pushY = -0.7071f;     // the way the scraper is facing; at rest, up and to the left
+    float _pile;                                    // shavings riding on the blade, waiting to fall off
+    int _stroke;
     readonly System.Diagnostics.Stopwatch _frostClock = System.Diagnostics.Stopwatch.StartNew();
     double _frostLast;
     float _scale = 1f;
@@ -135,6 +140,7 @@ internal sealed unsafe class Overlay : Form
 
         _plow = PlowArt.Build(scale, out _plowW, out _plowH);
         _penguin = PenguinArt.Build(scale);
+        _scraperPart = ScraperArt.Build(scale);
         _scale = scale;
     }
 
@@ -263,9 +269,9 @@ internal sealed unsafe class Overlay : Form
     // squashed or stretched, optionally mirrored. Because the piece can sit at any angle and any fraction
     // of a pixel, each screen pixel is traced back to where it falls on the piece and blended from the
     // four nearest dots there, which keeps slow movement smooth instead of jumping pixel by pixel.
-    // The piece is kept within the ledge's own window, hidden where another window is in front, and
-    // cut off below the given row.
-    void BlitPart(PenguinPart part, float cx, float cy, float degrees, float wide, float tall, bool flip, Ledge l, int cutOff)
+    // Given a ledge, the piece is kept within that ledge's own window and hidden where another window is
+    // in front. It is cut off below the given row.
+    void BlitPart(PenguinPart part, float cx, float cy, float degrees, float wide, float tall, bool flip, Ledge? l, int cutOff)
     {
         float radians = degrees * MathF.PI / 180f;
         float cos = MathF.Cos(radians), sin = MathF.Sin(radians);
@@ -275,8 +281,8 @@ internal sealed unsafe class Overlay : Form
         int y0 = (int)MathF.Floor(cy - reach), y1 = (int)MathF.Ceiling(cy + reach);
         _dirty.Add(new Rectangle(x0, y0, x1 - x0 + 1, y1 - y0 + 1));
 
-        x0 = Math.Max(x0, Math.Max(0, l.Left));
-        x1 = Math.Min(x1, Math.Min(_w, l.Right) - 1);
+        x0 = Math.Max(x0, Math.Max(0, l?.Left ?? 0));
+        x1 = Math.Min(x1, Math.Min(_w, l?.Right ?? _w) - 1);
         y0 = Math.Max(y0, 0);
         y1 = Math.Min(y1, Math.Min(_h, cutOff) - 1);
 
@@ -288,7 +294,7 @@ internal sealed unsafe class Overlay : Form
             float dy = y + 0.5f - cy;
             for(int x = x0; x <= x1; x++)
             {
-                if(l.Covered[x - l.Left])
+                if(l != null && l.Covered[x - l.Left])
                     continue;
 
                 float dx = x + 0.5f - cx;
@@ -392,6 +398,10 @@ internal sealed unsafe class Overlay : Form
             DrawFlake(ref f);
         }
 
+        // The scraper goes on last, over everything, since it stands in for the pointer.
+        if(_frost != null && _frost.Target > 0f)
+            DrawScraper();
+
         Present();
     }
 
@@ -473,9 +483,11 @@ internal sealed unsafe class Overlay : Form
         _frostLast = _frostClock.Elapsed.TotalSeconds;
         _repaintFrost = true;
 
+        // The real pointer is swapped for an invisible one, and the scraper is drawn where it would be.
         SetClickThrough(false);
-        _scraper ??= MakeScraper();
-        Cursor = _scraper;
+        _blank ??= new Cursor(new Bitmap(32, 32).GetHicon());
+        Cursor = _blank;
+        _pile = 0f;
     }
 
     public void Thaw()
@@ -490,7 +502,7 @@ internal sealed unsafe class Overlay : Form
     void EndFreezeMode()
     {
         _scraping = false;
-        _shavings = 0;
+        _pile = 0f;
         if(IsHandleCreated)
         {
             Capture = false;
@@ -517,6 +529,7 @@ internal sealed unsafe class Overlay : Form
         {
             _scraping = true;
             _scrapeFrom = e.Location;
+            _stroke++;
             Capture = true;     // keep getting the mouse for the whole drag
         }
 
@@ -525,15 +538,35 @@ internal sealed unsafe class Overlay : Form
 
     protected override void OnMouseMove(MouseEventArgs e)
     {
-        if(_scraping && _frost != null)
+        if(_frost != null)
         {
-            int came = _frost.Scrape(_scrapeFrom.X, _scrapeFrom.Y, e.X, e.Y, out Rectangle touched);
-            if(!touched.IsEmpty)
-                _dirty.Add(touched);
+            // The scraper swings round to face the way it is being moved, a little at a time so it
+            // turns smoothly instead of snapping.
+            float dx = e.X - _scrapeFrom.X, dy = e.Y - _scrapeFrom.Y;
+            float distance = MathF.Sqrt(dx * dx + dy * dy);
+            if(distance >= 1.5f)
+            {
+                float turn = MathF.Min(1f, distance / (18f * _scale));
+                float x = _pushX + (dx / distance - _pushX) * turn, y = _pushY + (dy / distance - _pushY) * turn;
+                float length = MathF.Sqrt(x * x + y * y);
+                if(length > 0.001f)
+                {
+                    _pushX = x / length;
+                    _pushY = y / length;
+                }
+            }
 
-            _shavings += came;
-            _shavingsAt = e.Location;
-            _scrapeFrom = e.Location;
+            if(_scraping)
+            {
+                int came = _frost.Scrape(_scrapeFrom.X, _scrapeFrom.Y, e.X, e.Y, ScraperArt.BladeHalf * ScraperArt.Size * _scale, _stroke, out Rectangle touched);
+                if(!touched.IsEmpty)
+                    _dirty.Add(touched);
+
+                _pile = MathF.Min(_pile + came, 60f);
+            }
+
+            if(_scraping || distance >= 1.5f)
+                _scrapeFrom = e.Location;
         }
 
         base.OnMouseMove(e);
@@ -550,54 +583,57 @@ internal sealed unsafe class Overlay : Form
         base.OnMouseUp(e);
     }
 
-    // Hands over the shavings scraped off since the last call, and where, so the app can let them fall.
-    public int TakeShavings(out Point at)
+    // Lets some of the shavings riding on the blade fall off, and says how many, where the blade is, which
+    // way it faces and how wide it is, so the app can set them falling. A fifth of the pile goes each frame,
+    // so it builds up while scraping and trickles away once the scraping stops.
+    public int TakeShavings(out Point at, out float pushX, out float pushY, out float half)
     {
-        int count = Math.Min(_shavings, 6);
-        at = _shavingsAt;
-        _shavings = 0;
+        at = Pointer;
+        pushX = _pushX;
+        pushY = _pushY;
+        half = ScraperArt.BladeHalf * ScraperArt.Size * _scale;
+
+        int count = _pile <= 0f ? 0 : Math.Min(10, (int)MathF.Ceiling(_pile * 0.2f));
+        _pile = MathF.Max(0f, _pile - count);
 
         return count;
     }
 
-    // Draws the ice scraper that replaces the pointer: a pale blue blade on a red handle, held at an
-    // angle. The middle of the blade's edge is at the middle of the picture, because that is the point
-    // Windows treats as the tip of a pointer made this way.
-    Cursor MakeScraper()
+    // Draws the scraper at the pointer, facing the way it is being pushed, with the frost it has scraped
+    // up heaped along the front of its blade.
+    void DrawScraper()
     {
-        int size = (int)(64f * _scale);
-        float k = size / 64f;
-        Bitmap bitmap = new Bitmap(size, size);
+        float x = Pointer.X, y = Pointer.Y;
+        float half = ScraperArt.BladeHalf * ScraperArt.Size * _scale;
+        float nx = -_pushY, ny = _pushX;
 
-        // A point given as a distance along the handle and across it, measured from the blade's edge.
-        PointF At(float along, float across)
+        // Pressed against the glass and moving, it judders a little, the way a real scraper chatters on ice.
+        if(_scraping && _pile > 0.5f)
         {
-            return new PointF((32f + along * 0.7071f - across * 0.7071f) * k, (32f + along * 0.7071f + across * 0.7071f) * k);
+            float judder = MathF.Sin((float)_frostClock.Elapsed.TotalSeconds * 95f) * 0.9f * _scale;
+            x += nx * judder;
+            y += ny * judder;
         }
 
-        using(Graphics g = Graphics.FromImage(bitmap))
+        // The heap on the blade: a row of white lumps along its edge, more and bigger the more it carries.
+        int lumps = Math.Min(18, (int)(_pile * 0.6f));
+        for(int i = 0; i < lumps; i++)
         {
-            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-            g.Clear(Color.Transparent);
-
-            using SolidBrush handle = new SolidBrush(Color.FromArgb(214, 72, 52));
-            using SolidBrush grip = new SolidBrush(Color.FromArgb(160, 44, 32));
-            using SolidBrush blade = new SolidBrush(Color.FromArgb(240, 176, 218, 248));
-            using Pen outline = new Pen(Color.FromArgb(60, 92, 124), 1.4f * k);
-            using Pen edge = new Pen(Color.FromArgb(38, 58, 80), 2.6f * k);
-
-            g.FillPolygon(handle, new[] { At(11f, -4.5f), At(38f, -4.5f), At(38f, 4.5f), At(11f, 4.5f) });
-            PointF end = At(38f, 0f);
-            g.FillEllipse(handle, end.X - 4.5f * k, end.Y - 4.5f * k, 9f * k, 9f * k);
-            g.FillPolygon(grip, new[] { At(24f, -4.5f), At(34f, -4.5f), At(34f, 4.5f), At(24f, 4.5f) });
-
-            PointF[] shape = { At(0f, -13f), At(0f, 13f), At(13f, 8f), At(13f, -8f) };
-            g.FillPolygon(blade, shape);
-            g.DrawPolygon(outline, shape);
-            g.DrawLine(edge, At(0f, -13f), At(0f, 13f));
+            // Each lump keeps its own place along the blade from frame to frame.
+            float along = ((i * 37 % 19) / 9f - 1f) * 0.92f;
+            float ahead = (1.5f + (i * 53 % 7)) * _scale;
+            Flake lump = default;
+            lump.X = x + nx * along * half + _pushX * ahead;
+            lump.Y = y + ny * along * half + _pushY * ahead;
+            lump.Sprite = (byte)(2 + i * 29 % 4);
+            lump.Alpha = 245;
+            DrawFlake(ref lump);
         }
 
-        return new Cursor(bitmap.GetHicon());
+        // Held just off the glass it is drawn a touch larger; pressed down, at its true size.
+        float lifted = _scraping ? 1f : 1.07f;
+        float degrees = MathF.Atan2(_pushY, _pushX) * 180f / MathF.PI;
+        BlitPart(_scraperPart, x, y, degrees, lifted, lifted, false, null, int.MaxValue);
     }
 
     void PaintFrost()

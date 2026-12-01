@@ -50,6 +50,7 @@ dotnet run -c Release
 - `PlowArt.cs` — draws the snowplow truck from simple shapes
 - `Settings.cs` — the stored settings and the file they are kept in
 - `SettingsForm.cs` — the settings window
+- `ScraperArt.cs` — paints the ice scraper that replaces the pointer while the screen is frozen
 - `Simulation.cs` — flakes, drifts, the snowplow, the penguin, the cursor and shake behaviour; tuning values are at the top of the `Simulation` class
 - `WindowTracker.cs` — finds open windows and their stacking order
 - `Frost.cs` — the layer of frost for "Freeze the screen", and scraping it off with the cursor
