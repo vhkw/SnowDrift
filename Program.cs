@@ -174,6 +174,35 @@ internal sealed class SnowApp : ApplicationContext
     }
 
     bool _sizeKeyHeld;
+    bool _idleFrost;        // frost is creeping in because the computer has been left alone
+
+    // The screensaver: if it is switched on and nobody has touched the keyboard or mouse for long enough,
+    // frost creeps slowly over the screen. Coming back while it is still creeping melts it straight away,
+    // as moving the mouse dismisses a screensaver. Once it has covered the screen it stays, to be scraped
+    // off or cleared with Esc. It never starts over a full-screen app or video.
+    void IdleFreeze()
+    {
+        float idle = Native.IdleSeconds();
+        if(_idleFrost)
+        {
+            if(_overlay.FrozenOver)
+            {
+                _idleFrost = false;
+                _overlay.BeginScraping();
+            }
+            else if(idle < 1.5f)
+                _freezeItem.Checked = false;
+
+            return;
+        }
+
+        float wait = _settings.IdleWait == 0 ? 120f : _settings.IdleWait == 2 ? 900f : 300f;
+        if(_settings.FreezeWhenIdle && !_freezeItem.Checked && _fullScreen.Count == 0 && idle >= wait)
+        {
+            _idleFrost = true;
+            _freezeItem.Checked = true;
+        }
+    }
 
     // The scraper's size is remembered, like any other setting.
     void OnScraperResized(int step)
@@ -210,6 +239,8 @@ internal sealed class SnowApp : ApplicationContext
 
         Native.GetCursorPos(out POINT cursor);
         Point pointer = new Point(cursor.X - _origin.X, cursor.Y - _origin.Y);
+
+        IdleFreeze();
 
         // With the screen frozen, Esc clears it. The key is read directly from the keyboard, so it
         // works whichever program the keyboard happens to belong to at that moment.
@@ -372,10 +403,15 @@ internal sealed class SnowApp : ApplicationContext
             return;
         }
 
-        if(_freezeItem.Checked)
-            _overlay.Freeze(_localBounds, false);
-        else
+        if(!_freezeItem.Checked)
+        {
+            _idleFrost = false;
             _overlay.Thaw();
+        }
+        else if(_idleFrost)
+            _overlay.FreezeSlowly(_localBounds, 45f);
+        else
+            _overlay.Freeze(_localBounds, false);
     }
 
     void OnAutoStartChanged(object? sender, EventArgs e)

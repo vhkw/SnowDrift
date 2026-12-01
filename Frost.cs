@@ -18,6 +18,10 @@ internal sealed class Frost
     readonly float _scale;
     readonly float[] _streaks = new float[64];      // for each narrow lane across the blade, how much frost one pass leaves behind
     float _grown = -1f;
+    float _waited;
+
+    // How long the frost takes to cover the screen.
+    public float GrowSeconds = 2f;
 
     public bool Gone => Target <= 0f && _grown <= 0f;
     public float Grown => MathF.Max(0f, _grown);    // 0 = none yet, 1 = fully frozen over
@@ -97,8 +101,21 @@ internal sealed class Frost
         if(_grown == Target)
             return false;
 
-        // Freezing over takes about two seconds; thawing is a little quicker.
-        float step = Target > _grown ? dt / 2f : -dt / 1.3f;
+        // A slow freeze is only redrawn about eight times a second. The whole screen has to be repainted
+        // each time the frost moves, and at that pace nobody could see the difference between frames.
+        if(GrowSeconds > 5f && Target > _grown)
+        {
+            _waited += dt;
+            if(_waited < 0.12f)
+                return false;
+
+            dt = _waited;
+        }
+
+        _waited = 0f;
+
+        // Freezing over normally takes about two seconds; thawing is a little quicker.
+        float step = Target > _grown ? dt / GrowSeconds : -dt / 1.3f;
         float next = Math.Clamp(_grown + step, 0f, 1f);
         if(Target > _grown ? next > Target : next < Target)
             next = Target;

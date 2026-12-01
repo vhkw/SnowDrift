@@ -18,6 +18,8 @@ Keep `SnowDrift.exe` somewhere ordinary such as Documents, Desktop or Downloads,
 
 While the screen is frozen the frost takes the mouse, so nothing underneath can be clicked, including the taskbar and the tray menu. Esc is the way out. The screen cannot be frozen while the snow is paused.
 
+The frost can also work like a screensaver. With "Frost the screen over when the computer is left idle" ticked in Settings, frost starts to creep slowly over the screen once nobody has touched the keyboard or mouse for two, five or fifteen minutes (the middle position of the slider is five). Touching anything while it is still creeping melts it at once. Once it has covered the screen, which takes about 45 seconds, it stays until it is scraped off or cleared with Esc. It does not start over a full-screen app or video.
+
 "Christmas lights" in the tray menu hangs a string of twinkling coloured bulbs along the top of each monitor. The choice is remembered.
 
 Every so often two penguins pop up and have a snowball fight: on two different windows if two are open, otherwise at either end of one wide window. Some snowballs hit and some sail past, and after five throws each they duck back down. "Start a snowball fight" in the tray menu sets one off straight away, and switching off automatic penguins in Settings stops the unprompted ones.

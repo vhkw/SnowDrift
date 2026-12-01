@@ -459,7 +459,7 @@ internal sealed unsafe class Overlay : Form
 
         // On a frozen screen: the reminder of how to get out, then the scraper over everything, since it
         // stands in for the pointer.
-        if(_frost != null && _frost.Target > 0f)
+        if(_frost != null && _frost.Target > 0f && !_creeping)
         {
             DrawHint();
             DrawScraper();
@@ -546,6 +546,7 @@ internal sealed unsafe class Overlay : Form
         _frostLast = _frostClock.Elapsed.TotalSeconds;
         _repaintFrost = true;
         _frostScreens = screens;
+        _creeping = false;
 
         // The real pointer is swapped for an invisible one, and the scraper is drawn where it would be.
         SetClickThrough(false);
@@ -554,8 +555,41 @@ internal sealed unsafe class Overlay : Form
         _pile = 0f;
     }
 
+    // Starts the frost creeping in slowly, for when the computer has been left alone. Until it has
+    // covered the screen it is only a picture: the mouse still works on whatever is underneath, and the
+    // pointer is left as it is. BeginScraping() is called once it is complete.
+    bool _creeping;
+
+    public void FreezeSlowly(Rectangle[] screens, float seconds)
+    {
+        if(_px == null)
+            return;
+
+        _frost = new Frost(_w, _h, screens, _scale);
+        _frost.GrowSeconds = seconds;
+        _frostLast = _frostClock.Elapsed.TotalSeconds;
+        _repaintFrost = true;
+        _frostScreens = screens;
+        _creeping = true;
+        _pile = 0f;
+    }
+
+    // True once a slow freeze has covered the whole screen.
+    public bool FrozenOver => _frost != null && _frost.Target > 0f && _frost.Grown >= 1f;
+
+    // Turns a finished slow freeze into an ordinary frozen screen: the frost takes the mouse and the
+    // pointer becomes the scraper.
+    public void BeginScraping()
+    {
+        _creeping = false;
+        SetClickThrough(false);
+        _blank ??= new Cursor(new Bitmap(32, 32).GetHicon());
+        Cursor = _blank;
+    }
+
     public void Thaw()
     {
+        _creeping = false;
         if(_frost != null)
             _frost.Target = 0f;
 

@@ -18,6 +18,14 @@ internal struct POINT
     public int X, Y;
 }
 
+// When the keyboard or mouse was last touched, as Windows reports it.
+[StructLayout(LayoutKind.Sequential)]
+internal struct LASTINPUTINFO
+{
+    public uint Size;
+    public uint Time;
+}
+
 [StructLayout(LayoutKind.Sequential)]
 internal struct SIZE
 {
@@ -107,6 +115,21 @@ internal static unsafe class Native
     // Tells whether a key is being held down right now, whichever program has the keyboard.
     [DllImport("user32.dll")]
     public static extern short GetAsyncKeyState(int vKey);
+
+    [DllImport("user32.dll")]
+    static extern bool GetLastInputInfo(ref LASTINPUTINFO info);
+
+    // How long it has been since anyone touched the keyboard or mouse, in seconds.
+    public static float IdleSeconds()
+    {
+        LASTINPUTINFO info = new LASTINPUTINFO();
+        info.Size = (uint)Marshal.SizeOf<LASTINPUTINFO>();
+        if(!GetLastInputInfo(ref info))
+            return 0f;
+
+        // Both clocks count thousandths of a second since Windows started, and both wrap round together.
+        return unchecked((uint)Environment.TickCount - info.Time) / 1000f;
+    }
 
     public const int VK_ESCAPE = 0x1B;
     public const int VK_UP = 0x26;

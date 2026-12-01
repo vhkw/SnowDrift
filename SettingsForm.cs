@@ -11,6 +11,8 @@ internal sealed class SettingsForm : Form
     readonly TrackBar _wind = NewSlider();
     readonly TrackBar _depth = NewSlider();
     readonly TrackBar _plowAt = NewSlider();
+    readonly TrackBar _idleWait = NewSlider();
+    readonly CheckBox _freezeIdle = NewCheck("Frost the screen over when the computer is left idle");
     readonly CheckBox _onWindows = NewCheck("Let snow settle on top of windows");
     readonly CheckBox _autoPlow = NewCheck("Send the snowplow automatically");
     readonly CheckBox _autoPenguin = NewCheck("Send a penguin to clear the tops of windows automatically");
@@ -61,6 +63,10 @@ internal sealed class SettingsForm : Form
         AddHeading(table, "Penguins");
         AddWide(table, _autoPenguin);
 
+        AddHeading(table, "Frost");
+        AddWide(table, _freezeIdle);
+        AddSlider(table, "Start after", _idleWait, "2 min", "15 min");
+
         AddHeading(table, "General");
         AddWide(table, _hideFullScreen);
         AddWide(table, _startup);
@@ -97,6 +103,8 @@ internal sealed class SettingsForm : Form
         _wind.ValueChanged += OnChanged;
         _depth.ValueChanged += OnChanged;
         _plowAt.ValueChanged += OnChanged;
+        _idleWait.ValueChanged += OnChanged;
+        _freezeIdle.CheckedChanged += OnChanged;
         _onWindows.CheckedChanged += OnChanged;
         _autoPlow.CheckedChanged += OnChanged;
         _autoPenguin.CheckedChanged += OnChanged;
@@ -113,6 +121,9 @@ internal sealed class SettingsForm : Form
         _wind.Value = _settings.Wind;
         _depth.Value = _settings.DriftDepth;
         _plowAt.Value = _settings.PlowAt;
+        _idleWait.Value = _settings.IdleWait;
+        _freezeIdle.Checked = _settings.FreezeWhenIdle;
+        _idleWait.Enabled = _settings.FreezeWhenIdle;
         _onWindows.Checked = _settings.SnowOnWindows;
         _autoPlow.Checked = _settings.AutoPlow;
         _autoPenguin.Checked = _settings.AutoPenguin;
@@ -132,6 +143,9 @@ internal sealed class SettingsForm : Form
         _settings.Wind = _wind.Value;
         _settings.DriftDepth = _depth.Value;
         _settings.PlowAt = _plowAt.Value;
+        _settings.IdleWait = _idleWait.Value;
+        _settings.FreezeWhenIdle = _freezeIdle.Checked;
+        _idleWait.Enabled = _settings.FreezeWhenIdle;
         _settings.SnowOnWindows = _onWindows.Checked;
         _settings.AutoPlow = _autoPlow.Checked;
         _settings.AutoPenguin = _autoPenguin.Checked;

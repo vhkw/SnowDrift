@@ -15,6 +15,8 @@ internal sealed class Settings
     public bool AutoPenguin { get; set; } = true;
     public int ScraperSize { get; set; } = 1;      // 0 (smallest) to 4 (biggest)
     public bool ChristmasLights { get; set; }
+    public bool FreezeWhenIdle { get; set; }
+    public int IdleWait { get; set; } = 1;         // 0, 1 or 2: two, five or fifteen minutes
     public bool HideOnFullScreen { get; set; } = true;
     public bool AutoUpdateCheck { get; set; } = true;
 
@@ -38,6 +40,7 @@ internal sealed class Settings
         settings.DriftDepth = Math.Clamp(settings.DriftDepth, 0, 2);
         settings.PlowAt = Math.Clamp(settings.PlowAt, 0, 2);
         settings.ScraperSize = Math.Clamp(settings.ScraperSize, 0, 4);
+        settings.IdleWait = Math.Clamp(settings.IdleWait, 0, 2);
 
         return settings;
     }
@@ -68,6 +71,8 @@ internal sealed class Settings
         AutoPenguin = fresh.AutoPenguin;
         ScraperSize = fresh.ScraperSize;
         ChristmasLights = fresh.ChristmasLights;
+        FreezeWhenIdle = fresh.FreezeWhenIdle;
+        IdleWait = fresh.IdleWait;
         HideOnFullScreen = fresh.HideOnFullScreen;
         AutoUpdateCheck = fresh.AutoUpdateCheck;
     }
