@@ -143,12 +143,14 @@ internal sealed class Simulation
     public const int PenguinSpreading = 7;  // throws its flippers wide
     public const int PenguinFalling = 8;    // topples over backwards and vanishes in a puff of snow
     public const float PenguinRiseTime = 0.45f;
-    public const float PenguinDiveTime = 0.3f;
+    public const float PenguinDiveTime = 0.42f;
+    public const float PenguinCrouchShare = 0.25f;  // share of the dive spent crouching before it leaves the ground
+    public const float PenguinGetUpTime = 0.36f;
+    public const float PenguinSpreadTime = 0.55f;
+    public const float PenguinTopSpeed = 270f;      // pixels per second at 100% scaling
     public const float PenguinFallTime = 0.75f;
     public const float PenguinFallHold = 0.45f;     // share of the fall spent tipping over before it sinks from view
     const float PenguinWaddleTime = 0.7f;
-    const float PenguinSpreadTime = 0.5f;
-    const float PenguinTopSpeed = 270f;     // pixels per second at 100% scaling
     const float PenguinAt = 0.5f;           // a penguin comes when a window's drift averages this share of its maximum
 
     readonly Dictionary<IntPtr, Ledge> _byWindow = new();
@@ -847,6 +849,8 @@ internal sealed class Simulation
                 break;
 
             case PenguinSliding:
+                // The snow it is pushing slows it down as it goes.
+                l.PenguinSpeed = MathF.Max(150f * Scale, l.PenguinSpeed - 60f * Scale * dt);
                 l.PenguinPos += dir * l.PenguinSpeed * dt;
                 bool arrived = dir > 0 ? l.PenguinPos >= end : l.PenguinPos <= end;
                 if(arrived)
@@ -861,7 +865,7 @@ internal sealed class Simulation
                 break;
 
             case PenguinGettingUp:
-                if(l.PenguinT >= PenguinDiveTime)
+                if(l.PenguinT >= PenguinGetUpTime)
                     NextPenguinStage(l, PenguinSpreading);
                 break;
 

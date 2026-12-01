@@ -18,7 +18,7 @@ internal sealed unsafe class Overlay : Form
     uint[] _plow = Array.Empty<uint>();
     int _plowW, _plowH;
     uint[] _penguinStand = Array.Empty<uint>();
-    uint[] _penguinSlide = Array.Empty<uint>();
+    uint[][] _penguinSlides = Array.Empty<uint[]>();
     uint[][] _penguinPoses = Array.Empty<uint[]>();
     int _standW, _standH, _slideW, _slideH, _poseW, _poseH;
     float _scale = 1f;
@@ -128,7 +128,7 @@ internal sealed unsafe class Overlay : Form
 
         _plow = PlowArt.Build(scale, out _plowW, out _plowH);
         _penguinStand = PenguinArt.BuildStanding(scale, out _standW, out _standH);
-        _penguinSlide = PenguinArt.BuildSliding(scale, out _slideW, out _slideH);
+        _penguinSlides = PenguinArt.BuildSlides(scale, out _slideW, out _slideH);
         _penguinPoses = PenguinArt.BuildPoses(scale, out _poseW, out _poseH);
         _scale = scale;
     }
@@ -186,9 +186,12 @@ internal sealed unsafe class Overlay : Form
 
         if(state == Simulation.PenguinSliding)
         {
-            // On its belly, nose at the penguin's position, lying on the scraped ledge.
+            // On its belly, nose at the penguin's position, lying on the scraped ledge. Its flipper
+            // paddles and its feet flutter, and it rides up a touch as it goes over lumps.
             int nose = l.Left + (int)l.PenguinPos;
-            Blit(_penguinSlide, _slideW, _slideH, dir > 0 ? nose - _slideW : nose, l.Top - _slideH, dir < 0, l, int.MaxValue);
+            uint[] picture = _penguinSlides[(int)(t * 7f) % PenguinArt.SlideFrames];
+            int bump = (int)(MathF.Abs(MathF.Sin(l.PenguinPos * 0.11f / _scale)) * 1.3f * _scale);
+            Blit(picture, _slideW, _slideH, dir > 0 ? nose - _slideW : nose, l.Top - _slideH - bump, dir < 0, l, int.MaxValue);
             return;
         }
 
@@ -209,39 +212,50 @@ internal sealed unsafe class Overlay : Form
         float ground = surface;
         float lift = 0f;
         int cutOff = int.MaxValue;
+        float step = l.PenguinPhase / MathF.Tau;
 
         if(state == Simulation.PenguinWaddling)
-            frame = (int)(l.PenguinPhase / MathF.Tau * PenguinArt.WalkFrames) % PenguinArt.WalkFrames;
+        {
+            frame = PenguinArt.WalkStart + (int)(step * PenguinArt.WalkFrames) % PenguinArt.WalkFrames;
+            lift = MathF.Abs(MathF.Sin(l.PenguinPhase)) * 0.8f * _scale;
+        }
         else if(state == Simulation.PenguinRunning)
         {
-            // Each stride has a little bounce in it.
-            frame = PenguinArt.RunStart + (int)(l.PenguinPhase / MathF.Tau * PenguinArt.RunFrames) % PenguinArt.RunFrames;
-            lift = MathF.Abs(MathF.Sin(l.PenguinPhase)) * 2.2f * _scale;
+            // A jog while it is still building speed, a full sprint once it is most of the way there.
+            // Each stride has a bounce in it, bigger at a sprint.
+            bool sprint = l.PenguinSpeed > 0.6f * Simulation.PenguinTopSpeed * _scale;
+            frame = (sprint ? PenguinArt.SprintStart : PenguinArt.JogStart) + (int)(step * PenguinArt.RunFrames) % PenguinArt.RunFrames;
+            lift = MathF.Abs(MathF.Sin(l.PenguinPhase)) * (sprint ? 2.6f : 1.8f) * _scale;
         }
-        else if(state == Simulation.PenguinDiving || state == Simulation.PenguinGettingUp)
+        else if(state == Simulation.PenguinDiving)
         {
-            // Diving runs the three tipping frames forwards; getting up runs them backwards.
             float progress = Math.Clamp(t / Simulation.PenguinDiveTime, 0f, 0.999f);
-            int step = (int)(progress * PenguinArt.DiveFrames);
-            if(state == Simulation.PenguinDiving)
-            {
-                // A small leap, coming down from the top of the snow onto the ledge.
-                lift = MathF.Sin(progress * MathF.PI) * 8f * _scale;
-                ground = surface + (l.Top - surface) * progress * progress;
-            }
+            if(progress < Simulation.PenguinCrouchShare)
+                frame = PenguinArt.CrouchFrame;
             else
             {
-                step = PenguinArt.DiveFrames - 1 - step;
-                ground = l.Top;
+                // The leap: up and over, coming down from the top of the snow onto the ledge.
+                float flight = (progress - Simulation.PenguinCrouchShare) / (1f - Simulation.PenguinCrouchShare);
+                frame = PenguinArt.DiveStart + (int)(flight * PenguinArt.DiveFrames);
+                lift = MathF.Sin(flight * MathF.PI) * 10f * _scale;
+                ground = surface + (l.Top - surface) * flight * flight;
             }
-
-            frame = PenguinArt.DiveStart + step;
+        }
+        else if(state == Simulation.PenguinGettingUp)
+        {
+            // The dive in reverse: from flat on its belly back up onto its feet.
+            float progress = Math.Clamp(t / Simulation.PenguinGetUpTime, 0f, 0.999f);
+            frame = PenguinArt.DiveStart + PenguinArt.DiveFrames - 1 - (int)(progress * PenguinArt.DiveFrames);
+            ground = l.Top;
         }
         else if(state == Simulation.PenguinSpreading)
         {
-            // Flippers out, with a little hop of triumph.
-            frame = PenguinArt.SpreadFrame;
-            lift = MathF.Abs(MathF.Sin(t * 13f)) * 3f * _scale;
+            // The flippers come up over the first part, then two little hops of triumph.
+            float progress = Math.Clamp(t / Simulation.PenguinSpreadTime, 0f, 0.999f);
+            float raising = Math.Clamp(progress / 0.3f, 0f, 0.999f);
+            frame = PenguinArt.SpreadStart + (int)(raising * PenguinArt.SpreadFrames);
+            if(progress > 0.3f)
+                lift = MathF.Abs(MathF.Sin((progress - 0.3f) / 0.7f * MathF.Tau)) * 3.5f * _scale;
         }
         else
         {
