@@ -102,6 +102,7 @@ internal sealed class Simulation
     const float FloorMaxSnow = 55f;     // tallest drift on the floor
     const float CursorRadius = 9f;      // size of the hole the cursor cuts
     const float Gravity = 520f;
+    const float NeverLands = 1000f;     // a "grace" time so long that the flake leaves the screen before it could land
     const float PlowTrigger = 0.4f;     // the plow comes out when the floor drift averages this share of its maximum
     const float PlowSpeed = 150f;       // pixels per second at 100% scaling
     const float PlowMound = 24f;        // height of the heap pushed along in front of the blade
@@ -167,10 +168,11 @@ internal sealed class Simulation
         }
     }
 
+    // Drops all settled snow at once. It falls away off the bottom of the screen instead of settling again.
     public void ClearSnow()
     {
         foreach(Ledge l in Ledges)
-            Array.Clear(l.H);
+            Shed(l, 0f, NeverLands);
     }
 
     // Sends a snowplow across the bottom of every monitor straight away.
@@ -246,7 +248,7 @@ internal sealed class Simulation
     }
 
     // A flake knocked off a drift: it starts with a shove, then gravity takes over.
-    void AddLoose(float x, float y, float vx, float vy, bool lands)
+    void AddLoose(float x, float y, float vx, float vy, bool lands, float grace = 0.15f)
     {
         if(FlakeCount >= MaxFlakes)
             return;
@@ -261,7 +263,7 @@ internal sealed class Simulation
         f.Term = Rand(110f, 190f) * Scale;
         f.Phase = Rand(0f, MathF.Tau);
         f.Sway = Rand(0.3f, 0.8f);
-        f.Grace = 0.15f;
+        f.Grace = grace;
         f.Sprite = (byte)sprite;
         f.Alpha = (byte)Rand(190f, 255f);
         f.Lands = lands;
@@ -461,7 +463,7 @@ internal sealed class Simulation
     }
 
     // Turns everything visible on a ledge into falling flakes. Used for a shake, and when a window closes.
-    void Shed(Ledge l, float vx)
+    void Shed(Ledge l, float vx, float grace = 0.15f)
     {
         float mass = 0f;
         for(int k = 0; k < l.H.Length; k++)
@@ -485,7 +487,7 @@ internal sealed class Simulation
             while(debt >= perFlake)
             {
                 debt -= perFlake;
-                AddLoose(l.Left + k, l.Top - Rand() * h, vx + Rand(-50f, 50f) * Scale, Rand(-50f, 20f) * Scale, false);
+                AddLoose(l.Left + k, l.Top - Rand() * h, vx + Rand(-50f, 50f) * Scale, Rand(-50f, 20f) * Scale, false, grace);
             }
         }
 

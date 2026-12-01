@@ -148,6 +148,13 @@ internal sealed class SnowApp : ApplicationContext
     {
         ContextMenuStrip menu = _menu;
 
+        // The name and version head the menu, greyed out because it is a label and not something to click.
+        string title = "SnowDrift " + Updater.Current;
+        ToolStripMenuItem heading = new ToolStripMenuItem(title);
+        heading.Enabled = false;
+        menu.Items.Add(heading);
+        menu.Items.Add(new ToolStripSeparator());
+
         ToolStripMenuItem pause = new ToolStripMenuItem("Pause snow");
         pause.CheckOnClick = true;
         pause.CheckedChanged += (s, e) => SetPaused(pause.Checked);
@@ -187,11 +194,8 @@ internal sealed class SnowApp : ApplicationContext
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Exit", null, (s, e) => Quit());
 
-        // The version number is in the tooltip, so it is easy to tell which release is running.
-        Version? version = typeof(SnowApp).Assembly.GetName().Version;
-
         _tray.Icon = MakeIcon();
-        _tray.Text = version == null ? "SnowDrift" : "SnowDrift " + version.ToString(3);
+        _tray.Text = title;
         _tray.ContextMenuStrip = menu;
         _tray.MouseClick += OnTrayClick;
         _tray.Visible = true;
