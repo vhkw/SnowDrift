@@ -988,7 +988,7 @@ internal sealed unsafe class Overlay : Form
             if(s.Width <= 0 || IsHidden(hidden, s.Left + s.Width / 2, s.Top + 2))
                 continue;
 
-            int height = (int)(top + sag + 20f * _scale);
+            int height = (int)(top + sag + 25f * _scale);
             _dirty.Add(new Rectangle(s.Left, s.Top, s.Width, height));
 
             // The string is pinned up at even intervals and hangs in a curve between the pins.
@@ -1017,13 +1017,20 @@ internal sealed unsafe class Overlay : Form
 
                     // Each bulb has its own slow rhythm, so the string twinkles instead of pulsing as one.
                     float rhythm = 1.3f + (bulb * 37 % 11) * 0.17f;
-                    float glow = 0.6f + 0.4f * MathF.Sin(time * rhythm + bulb * 2.4f);
+                    float glow = 0.55f + 0.45f * MathF.Sin(time * rhythm + bulb * 2.4f);
+
+                    // At the top of each swell it flares for a moment, which is the twinkle.
+                    float flare = glow * glow * glow * glow;
                     uint colour = BulbColours[bulb % BulbColours.Length];
 
                     // The halo of light around it, the socket holding it to the wire, the bulb, and a glint on the glass.
-                    Disc(x, y + 6.5f * _scale, 12f * _scale, 12f * _scale, colour, 0.42f * glow * glow, true);
+                    Disc(x, y + 6.5f * _scale, 16f * _scale, 16f * _scale, colour, 0.3f * glow + 0.4f * flare, true);
+                    Disc(x, y + 6.5f * _scale, 8f * _scale, 8f * _scale, colour, 0.2f * glow + 0.35f * flare, true);
                     Disc(x, y + 1.2f * _scale, 1.9f * _scale, 1.9f * _scale, 0x20382A, 1f, false);
-                    Disc(x, y + 6.5f * _scale, 3.3f * _scale, 4.7f * _scale, Dim(colour, 0.4f + 0.6f * glow), 0.96f, false);
+                    Disc(x, y + 6.5f * _scale, 3.3f * _scale, 4.7f * _scale, Dim(colour, 0.45f + 0.55f * glow), 0.96f, false);
+
+                    // Lit, the middle of the bulb burns nearly white, as a real filament does through coloured glass.
+                    Disc(x, y + 6.8f * _scale, 2.6f * _scale, 3.6f * _scale, 0xFFFFFF, 0.15f * glow + 0.5f * flare, true);
                     Disc(x - 1.1f * _scale, y + 4.9f * _scale, 1f * _scale, 1.4f * _scale, 0xFFFFFF, 0.25f + 0.5f * glow, false);
                 }
             }
