@@ -18,6 +18,8 @@ Keep `SnowDrift.exe` somewhere ordinary such as Documents, Desktop or Downloads,
 
 While the screen is frozen the frost takes the mouse, so nothing underneath can be clicked, including the taskbar and the tray menu. Esc is the way out. The screen cannot be frozen while the snow is paused.
 
+"Christmas lights" in the tray menu hangs a string of twinkling coloured bulbs along the top of each monitor. The choice is remembered.
+
 ## Settings
 
 "Settings..." in the tray menu opens a window for the amount of snow, the wind, how deep drifts get, whether snow settles on windows, when the snowplow and the penguins come out, hiding behind full-screen apps, starting with Windows and automatic update checks. Changes apply immediately. They are stored in `settings.json` in the `SnowDrift` folder under the Windows user's AppData\Roaming folder, so they survive restarts and updates.

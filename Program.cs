@@ -90,6 +90,7 @@ internal sealed class SnowApp : ApplicationContext
     readonly SteadyMenuItem _updateItem = new("Check for updates");
     readonly ToolStripMenuItem _autoStartItem = new("Start with Windows");
     readonly ToolStripMenuItem _freezeItem = new("Freeze the screen");
+    readonly ToolStripMenuItem _lightsItem = new("Christmas lights");
     Rectangle[] _localBounds = Array.Empty<Rectangle>();
     readonly Settings _settings = Settings.Load();
     SettingsForm? _settingsForm;
@@ -154,6 +155,7 @@ internal sealed class SnowApp : ApplicationContext
 
         // A new layout means a new drawing surface, so any frost has to be laid down again.
         _localBounds = local;
+        _overlay.SetLights(_settings.ChristmasLights, local);
         if(_freezeItem.Checked)
             _overlay.Freeze(local, true);
         _layout = LayoutSignature();
@@ -271,6 +273,11 @@ internal sealed class SnowApp : ApplicationContext
         _freezeItem.CheckOnClick = true;
         _freezeItem.CheckedChanged += OnFreezeChanged;
         menu.Items.Add(_freezeItem);
+
+        // Ticked, a string of lights hangs along the top of each screen. The choice is remembered.
+        _lightsItem.CheckOnClick = true;
+        _lightsItem.CheckedChanged += OnLightsChanged;
+        menu.Items.Add(_lightsItem);
         menu.Items.Add("Clear settled snow", null, (s, e) => _sim.ClearSnow());
 
         // If the app file has been moved since this was switched on, point Windows at where it is now.
@@ -397,6 +404,18 @@ internal sealed class SnowApp : ApplicationContext
         }
 
         _autoStartItem.Checked = StartsWithWindows();
+        _lightsItem.Checked = _settings.ChristmasLights;
+        _overlay.SetLights(_settings.ChristmasLights, _localBounds);
+    }
+
+    void OnLightsChanged(object? sender, EventArgs e)
+    {
+        if(_settings.ChristmasLights == _lightsItem.Checked)
+            return;
+
+        _settings.ChristmasLights = _lightsItem.Checked;
+        _settings.Save();
+        _overlay.SetLights(_settings.ChristmasLights, _localBounds);
     }
 
     // Called by the settings window after any change.

@@ -427,6 +427,10 @@ internal sealed unsafe class Overlay : Form
                 DrawPlow(l);
         }
 
+        // The lights hang in front of the windows but behind the falling snow.
+        if(_lightsOn)
+            DrawLights(hidden);
+
         for(int i = 0; i < sim.FlakeCount; i++)
         {
             ref Flake f = ref sim.Flakes[i];
@@ -954,6 +958,114 @@ internal sealed unsafe class Overlay : Form
         }
 
         _px = null;
+    }
+
+    // ---------------------------------------------------------------- Christmas lights
+
+    bool _lightsOn;
+    Rectangle[] _lightScreens = Array.Empty<Rectangle>();
+
+    // The colours of the bulbs, in the order they come along the string.
+    static readonly uint[] BulbColours = { 0xFF3A30, 0x30DC5A, 0xFFBE28, 0x3C8CFF, 0xFF5AC8 };
+
+    // Switches the string of lights along the top of each monitor on or off.
+    public void SetLights(bool on, Rectangle[] screens)
+    {
+        _lightsOn = on;
+        _lightScreens = screens;
+    }
+
+    // A string of coloured bulbs strung across the top of each monitor in a row of shallow swags,
+    // each bulb glowing and fading in its own time.
+    void DrawLights(List<Rectangle> hidden)
+    {
+        float time = (float)_frostClock.Elapsed.TotalSeconds;
+        float sag = 15f * _scale, top = 3f * _scale, thick = 1.5f * _scale;
+        int bulb = 0;
+
+        foreach(Rectangle s in _lightScreens)
+        {
+            if(s.Width <= 0 || IsHidden(hidden, s.Left + s.Width / 2, s.Top + 2))
+                continue;
+
+            int height = (int)(top + sag + 20f * _scale);
+            _dirty.Add(new Rectangle(s.Left, s.Top, s.Width, height));
+
+            // The string is pinned up at even intervals and hangs in a curve between the pins.
+            int swags = Math.Max(1, (int)MathF.Round(s.Width / (175f * _scale)));
+            float swag = s.Width / (float)swags;
+
+            // The wire, a column of the screen at a time.
+            for(int x = s.Left; x < s.Right; x++)
+            {
+                float along = (x - s.Left + 0.5f) / swag;
+                along -= MathF.Floor(along);
+                float y = s.Top + top + sag * 4f * along * (1f - along);
+                for(int py = (int)(y - thick); py <= (int)(y + thick) + 1; py++)
+                    Blend(x, py, 0x1C4428, Math.Clamp(thick / 2f + 0.5f - MathF.Abs(py + 0.5f - y), 0f, 1f) * 0.95f);
+            }
+
+            // The bulbs, evenly spaced along each swag.
+            int perSwag = Math.Max(2, (int)MathF.Round(swag / (34f * _scale)));
+            for(int i = 0; i < swags; i++)
+            {
+                for(int j = 0; j < perSwag; j++, bulb++)
+                {
+                    float along = (j + 0.5f) / perSwag;
+                    float x = s.Left + (i + along) * swag;
+                    float y = s.Top + top + sag * 4f * along * (1f - along);
+
+                    // Each bulb has its own slow rhythm, so the string twinkles instead of pulsing as one.
+                    float rhythm = 1.3f + (bulb * 37 % 11) * 0.17f;
+                    float glow = 0.6f + 0.4f * MathF.Sin(time * rhythm + bulb * 2.4f);
+                    uint colour = BulbColours[bulb % BulbColours.Length];
+
+                    // The halo of light around it, the socket holding it to the wire, the bulb, and a glint on the glass.
+                    Disc(x, y + 6.5f * _scale, 12f * _scale, 12f * _scale, colour, 0.42f * glow * glow, true);
+                    Disc(x, y + 1.2f * _scale, 1.9f * _scale, 1.9f * _scale, 0x20382A, 1f, false);
+                    Disc(x, y + 6.5f * _scale, 3.3f * _scale, 4.7f * _scale, Dim(colour, 0.4f + 0.6f * glow), 0.96f, false);
+                    Disc(x - 1.1f * _scale, y + 4.9f * _scale, 1f * _scale, 1.4f * _scale, 0xFFFFFF, 0.25f + 0.5f * glow, false);
+                }
+            }
+        }
+    }
+
+    static uint Dim(uint colour, float by)
+    {
+        return ((uint)(((colour >> 16) & 0xFF) * by) << 16) | ((uint)(((colour >> 8) & 0xFF) * by) << 8) | (uint)((colour & 0xFF) * by);
+    }
+
+    // An oval of one colour. "soft" fades it away evenly from the middle to the edge, for a glow;
+    // otherwise it is solid with a smooth edge.
+    void Disc(float cx, float cy, float rx, float ry, uint colour, float strength, bool soft)
+    {
+        for(int y = (int)(cy - ry) - 1; y <= (int)(cy + ry) + 1; y++)
+        {
+            for(int x = (int)(cx - rx) - 1; x <= (int)(cx + rx) + 1; x++)
+            {
+                float dx = (x + 0.5f - cx) / rx, dy = (y + 0.5f - cy) / ry;
+                float d = MathF.Sqrt(dx * dx + dy * dy);
+                float cover = soft ? (1f - d) * (1f - d) : (1f - d) * MathF.Min(rx, ry) + 0.5f;
+                if(d < 1f || !soft)
+                    Blend(x, y, colour, Math.Clamp(cover, 0f, 1f) * strength);
+            }
+        }
+    }
+
+    // Lays one dot of colour over whatever is already at that point of the screen.
+    void Blend(int x, int y, uint colour, float strength)
+    {
+        if(strength <= 0f || (uint)x >= (uint)_w || (uint)y >= (uint)_h)
+            return;
+
+        uint a = (uint)(strength * 255f);
+        uint* p = _px + (nint)y * _w + x;
+        uint d = *p;
+        uint inv = 255u - a;
+        *p = ((a + (d >> 24) * inv / 255u) << 24)
+            | ((((colour >> 16) & 0xFF) * a / 255u + ((d >> 16) & 0xFF) * inv / 255u) << 16)
+            | ((((colour >> 8) & 0xFF) * a / 255u + ((d >> 8) & 0xFF) * inv / 255u) << 8)
+            | ((colour & 0xFF) * a / 255u + (d & 0xFF) * inv / 255u);
     }
 
     protected override void Dispose(bool disposing)
