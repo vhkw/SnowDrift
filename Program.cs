@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing.Drawing2D;
 using System.Reflection;
@@ -46,6 +47,8 @@ internal sealed class SteadyMenuItem : ToolStripMenuItem
     }
 
     // What to draw in place of the item's text, or null to draw the text itself.
+    // (The attribute tells the Windows Forms design tools not to try to save this value; it is required.)
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public string? Shown
     {
         get => _shown;
