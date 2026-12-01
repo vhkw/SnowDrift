@@ -11,9 +11,13 @@ internal static class PlowArt
     // Returns the plow as pixels in the form the overlay uses (colour already multiplied by transparency).
     // "readsLeft" paints the lettering on the door back to front, for the copy that the overlay mirrors
     // when the plow drives left. Mirrored a second time on screen, the lettering reads the right way round.
-    public static uint[] Build(float scale, out int width, out int height, bool readsLeft = false)
+    //
+    // "turn" is how far round the wheels are, from 0 up to 1, where 1 brings the next spoke to where
+    // this one started. A run of pictures with "turn" stepping up is what makes the wheels spin.
+    public static uint[] Build(float scale, out int width, out int height, bool readsLeft = false, float turn = 0f)
     {
         _backward = readsLeft;
+        _turn = turn;
         width = (int)MathF.Ceiling(Width * scale);
         height = (int)MathF.Ceiling(Height * scale);
         uint[] pixels = new uint[width * height];
@@ -53,6 +57,10 @@ internal static class PlowArt
     }
 
     static bool _backward;
+    static float _turn;
+
+    // How many pictures make up one spoke's worth of turning.
+    public const int Frames = 12;
 
     static uint Rgb(int r, int g, int b)
     {
@@ -91,13 +99,13 @@ internal static class PlowArt
     // hibiscus flower with its yellow stamen. Returns 0 where the decal leaves the paint showing.
     static uint Decal(float x, float y)
     {
-        if(x < 18f || x > 37.6f || y < 14.9f || y > 19.9f)
+        if(x < 18f || x > 37.6f || y < 13.9f || y > 18.9f)
             return 0;
 
         if(_backward)
             x = 55.6f - x;
 
-        const float top = 15.5f, bottom = 19.3f, middle = 17.4f, pen = 0.42f;
+        const float top = 14.5f, bottom = 18.3f, middle = 16.4f, pen = 0.42f;
         uint teal = Rgb(22, 160, 176);
 
         // V
@@ -118,12 +126,12 @@ internal static class PlowArt
             return teal;
 
         // The flower's stamen: a yellow sweep from its middle up and out past the petals.
-        if(Stroke(x, y, 35.3f, 17.7f, 37.1f, 15.4f) <= 0.28f)
+        if(Stroke(x, y, 35.1f, 16.7f, 36.8f, 14.5f) <= 0.28f)
             return Rgb(255, 206, 0);
 
         // Five rounded petals.
-        float fx = x - 35.1f, fy = y - 17.5f;
-        float reach = 2.25f * (0.6f + 0.4f * MathF.Abs(MathF.Cos(2.5f * (MathF.Atan2(fy, fx) + 0.35f))));
+        float fx = x - 34.9f, fy = y - 16.5f;
+        float reach = 2.05f * (0.6f + 0.4f * MathF.Abs(MathF.Cos(2.5f * (MathF.Atan2(fy, fx) + 0.35f))));
         if(fx * fx + fy * fy <= reach * reach)
             return Rgb(208, 42, 82);
 
@@ -170,13 +178,17 @@ internal static class PlowArt
         if(blade >= 11.5f && blade <= 14f && x <= 61f && y >= 6f)
             return blade > 13.1f ? Rgb(112, 122, 138) : Rgb(172, 182, 196);
 
+        // The car itself is drawn lower than the grid it was designed on, so that with its wheels tucked
+        // up into the body they still reach the ground.
+        y -= 3f;
+
         // Arm holding the blade.
         if(Box(x, y, 50f, 20.2f, 55.5f, 22.4f))
             return Rgb(70, 72, 80);
 
         // Wheels: a tyre, then a silver wheel with five dark gaps between its spokes.
-        float rear = Distance(x, y, 14f, 25.6f);
-        float front = Distance(x, y, 41f, 25.6f);
+        float rear = Distance(x, y, 14f, 22.6f);
+        float front = Distance(x, y, 41f, 22.6f);
         float wheel = MathF.Min(rear, front);
         if(wheel <= 5.2f)
         {
@@ -186,7 +198,7 @@ internal static class PlowArt
                 return Rgb(60, 62, 70);
 
             float cx = rear < front ? 14f : 41f;
-            float turn = MathF.Atan2(y - 25.6f, x - cx) / MathF.Tau * 5f;
+            float turn = MathF.Atan2(y - 22.6f, x - cx) / MathF.Tau * 5f - _turn;
             turn -= MathF.Floor(turn);
 
             return wheel > 1.5f && turn < 0.3f ? Rgb(52, 54, 62) : Rgb(196, 201, 210);
@@ -236,7 +248,7 @@ internal static class PlowArt
         // Door shut lines and handles.
         if(y > 12.6f && ((x >= 17.6f && x <= 17.95f) || (x >= 27.8f && x <= 28.15f) || (x >= 37.6f && x <= 37.95f)))
             return Rgb(176, 184, 198);
-        if(Box(x, y, 23.6f, 14.2f, 26f, 14.9f) || Box(x, y, 33.4f, 14.2f, 35.8f, 14.9f))
+        if(Box(x, y, 23.6f, 13.1f, 26f, 13.7f) || Box(x, y, 33.4f, 13.1f, 35.8f, 13.7f))
             return Rgb(150, 160, 176);
 
         // White paint, a little shaded below the crease that runs along the doors.

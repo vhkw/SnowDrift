@@ -15,8 +15,9 @@ internal sealed unsafe class Overlay : Form
     int _w, _h;
     Point _origin;
     readonly Sprite[] _sprites = new Sprite[Simulation.SpriteCount];
-    uint[] _plow = Array.Empty<uint>();
-    uint[] _plowLeft = Array.Empty<uint>();
+    // The plow's pictures: one set facing each way, each a run of frames with the wheels a little further round.
+    uint[][] _plow = Array.Empty<uint[]>();
+    uint[][] _plowLeft = Array.Empty<uint[]>();
     int _plowW, _plowH;
     PenguinParts _penguin = new();
     Frost? _frost;
@@ -147,8 +148,13 @@ internal sealed unsafe class Overlay : Form
             _sprites[i] = s;
         }
 
-        _plow = PlowArt.Build(scale, out _plowW, out _plowH);
-        _plowLeft = PlowArt.Build(scale, out _plowW, out _plowH, true);
+        _plow = new uint[PlowArt.Frames][];
+        _plowLeft = new uint[PlowArt.Frames][];
+        for(int i = 0; i < PlowArt.Frames; i++)
+        {
+            _plow[i] = PlowArt.Build(scale, out _plowW, out _plowH, false, i / (float)PlowArt.Frames);
+            _plowLeft[i] = PlowArt.Build(scale, out _plowW, out _plowH, true, i / (float)PlowArt.Frames);
+        }
         _penguin = PenguinArt.Build(scale);
         _scraperPart = ScraperArt.Build(scale * ScraperSizes[_scraperStep]);
         _shards = ShardArt.Build(scale);
@@ -162,6 +168,12 @@ internal sealed unsafe class Overlay : Form
         int x0 = l.PlowDir > 0 ? (int)l.PlowX - _plowW : (int)l.PlowX;
         int y0 = l.Top - _plowH;
         _dirty.Add(new Rectangle(x0, y0, _plowW, _plowH));
+
+        // The wheels turn with the distance covered, as rolling wheels do. They are shown turning at half
+        // their true rate: at full speed the spokes pass too quickly for the eye and seem to stand still.
+        float spokes = l.PlowX * l.PlowDir / (5.2f * _scale) * 0.5f * 5f / MathF.Tau;
+        int frame = (int)((spokes - MathF.Floor(spokes)) * PlowArt.Frames) % PlowArt.Frames;
+        uint[] picture = l.PlowDir > 0 ? _plow[frame] : _plowLeft[frame];
 
         for(int y = 0; y < _plowH; y++)
         {
@@ -178,7 +190,7 @@ internal sealed unsafe class Overlay : Form
 
                 // Driving left, the picture is read back to front, which mirrors it.
                 // (It has its own picture for that, with the lettering on its door reversed so that it still reads properly.)
-                uint s = l.PlowDir > 0 ? _plow[y * _plowW + x] : _plowLeft[y * _plowW + _plowW - 1 - x];
+                uint s = picture[y * _plowW + (l.PlowDir > 0 ? x : _plowW - 1 - x)];
                 uint a = s >> 24;
                 if(a == 0)
                     continue;
