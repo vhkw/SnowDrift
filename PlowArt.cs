@@ -167,12 +167,12 @@ internal static class PlowArt
     // (where it faced left); In() and Edge() turn a point of our grid into those measurements first.
     static readonly float[] BodyX = { 90, 100, 120, 270, 460, 500, 648, 760, 888, 1090, 1180, 1238, 1240, 1215, 1290, 1335, 1345, 1340, 1220, 215, 160, 93, 90 };
     static readonly float[] BodyY = { 372, 340, 328, 292, 258, 232, 162, 145, 133, 146, 160, 176, 186, 196, 255, 298, 460, 480, 527, 527, 500, 497, 470 };
-    static readonly float[] FrontGlassX = { 600, 768, 768, 604, 598 };
-    static readonly float[] FrontGlassY = { 232, 186, 254, 263, 250 };
-    static readonly float[] RearGlassX = { 832, 975, 1000, 1034, 834 };
-    static readonly float[] RearGlassY = { 182, 180, 195, 240, 254 };
-    static readonly float[] QuarterGlassX = { 1030, 1096, 1092, 1070 };
-    static readonly float[] QuarterGlassY = { 185, 198, 209, 216 };
+    static readonly float[] FrontGlassX = { 604, 768, 768, 604, 596 };
+    static readonly float[] FrontGlassY = { 213, 167, 254, 263, 240 };
+    static readonly float[] RearGlassX = { 832, 978, 1006, 1034, 834 };
+    static readonly float[] RearGlassY = { 163, 162, 180, 240, 254 };
+    static readonly float[] QuarterGlassX = { 1034, 1102, 1096, 1070 };
+    static readonly float[] QuarterGlassY = { 170, 183, 205, 216 };
     static readonly float[] MirrorX = { 556, 586, 608, 578 };
     static readonly float[] MirrorY = { 268, 250, 264, 284 };
     static readonly float[] HeadlightX = { 93, 200, 205, 96 };
@@ -310,7 +310,7 @@ internal static class PlowArt
         uint detail = Rgb(186, 190, 200);
         if(Stroke(u, v, 280f, 324f, 1310f, 284f) < 3f)
             return detail;
-        if(Stroke(u, v, 565f, 282f, 557f, 495f) < 3f || Stroke(u, v, 800f, 184f, 806f, 495f) < 3f || Stroke(u, v, 1048f, 250f, 1036f, 365f) < 3f)
+        if(Stroke(u, v, 565f, 282f, 557f, 495f) < 3f || Stroke(u, v, 800f, 166f, 806f, 495f) < 3f || Stroke(u, v, 1048f, 250f, 1036f, 365f) < 3f)
             return detail;
         if(Stroke(u, v, 670f, 322f, 710f, 323f) < 5f || Stroke(u, v, 920f, 318f, 960f, 319f) < 5f)
             return Rgb(196, 199, 206);
