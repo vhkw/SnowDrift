@@ -1004,12 +1004,14 @@ internal sealed unsafe class Overlay : Form
     IguanaParts _iguana = new();
 
     // The iguana puppet: each piece is placed at its joint and turned, working outward from the body.
-    // It is drawn before the snow of the drift it is in, so the drift hides whatever is down in it.
+    // It is drawn before the snow of the drift it is in, so the drift hides whatever is down in it, and
+    // nothing of it is ever drawn below the bottom edge of that drift.
     void DrawIguana(Simulation sim, Ledge floor)
     {
         IguanaParts parts = _iguana;
         int dir = sim.IguanaDir;
         bool flip = dir < 0;
+        int cutOff = floor.Top;
         float dots = IguanaArt.Size * _scale;
         float wide = sim.IguanaWide, tall = sim.IguanaTall;
         float lean = sim.IguanaLean;
@@ -1020,12 +1022,35 @@ internal sealed unsafe class Overlay : Form
         float JointX(float x, float y) => sim.IguanaX + dir * (x * wide * cos - y * tall * sin) * dots;
         float JointY(float x, float y) => sim.IguanaY + (x * wide * sin + y * tall * cos) * dots;
 
-        float frontX = JointX(IguanaArt.FrontHipX, IguanaArt.HipY), frontY = JointY(IguanaArt.FrontHipX, IguanaArt.HipY);
-        float backX = JointX(IguanaArt.BackHipX, IguanaArt.HipY), backY = JointY(IguanaArt.BackHipX, IguanaArt.HipY);
+        // A leg reaches from its hip to wherever its foot is, bending at the knee. Given the hip and
+        // the foot, there is only one place the knee can be (on one side or the other): front legs
+        // bend with the knee to the rear, like an elbow, and back legs with the knee to the front.
+        void Leg(int which, bool far)
+        {
+            bool front = which < 2;
+            float hx = JointX(front ? IguanaArt.FrontHipX : IguanaArt.BackHipX, IguanaArt.HipY) + (far ? dir * 1.2f * dots : 0f);
+            float hy = JointY(front ? IguanaArt.FrontHipX : IguanaArt.BackHipX, IguanaArt.HipY);
+            float fx = sim.IguanaFootX[which] + (far ? dir * 1.2f * dots : 0f), fy = sim.IguanaFootY[which];
+
+            float upper = IguanaArt.ThighLength * dots, lower = IguanaArt.ShinLength * dots;
+            float dx = fx - hx, dy = fy - hy;
+            float span = Math.Clamp(MathF.Sqrt(dx * dx + dy * dy), MathF.Abs(upper - lower) + 0.5f, upper + lower - 0.5f);
+            float toFoot = MathF.Atan2(dy, dx);
+            float bend = MathF.Acos(Math.Clamp((upper * upper + span * span - lower * lower) / (2f * upper * span), -1f, 1f));
+            float thighWay = toFoot + bend * (front ? 1f : -1f) * dir;
+            float kx = hx + MathF.Cos(thighWay) * upper, ky = hy + MathF.Sin(thighWay) * upper;
+            float shinWay = MathF.Atan2(hy + MathF.Sin(toFoot) * span - ky, hx + MathF.Cos(toFoot) * span - kx);
+
+            // Each piece was painted hanging straight down, so it is turned from "down" to the way it must point.
+            float thighTurn = MathF.Atan2(-MathF.Cos(thighWay) * dir, MathF.Sin(thighWay)) * 180f / MathF.PI;
+            float shinTurn = MathF.Atan2(-MathF.Cos(shinWay) * dir, MathF.Sin(shinWay)) * 180f / MathF.PI;
+            BlitPart(far ? parts.FarShin : parts.Shin, kx, ky, shinTurn, 1f, 1f, flip, floor, cutOff);
+            BlitPart(far ? parts.FarThigh : parts.Thigh, hx, hy, thighTurn, 1f, 1f, flip, floor, cutOff);
+        }
 
         // The legs on the far side first, since the body hides the tops of them.
-        BlitPart(parts.FarLeg, frontX + dir * 1.2f * dots, frontY, lean + sim.IguanaLegs[1], 1f, 1f, flip, floor, int.MaxValue);
-        BlitPart(parts.FarLeg, backX + dir * 1.2f * dots, backY, lean + sim.IguanaLegs[3], 1f, 1f, flip, floor, int.MaxValue);
+        Leg(1, true);
+        Leg(3, true);
 
         // The tail, from its tip inward, so that each length tucks under the one ahead of it.
         float a1 = lean + sim.IguanaTail[0], a2 = a1 + sim.IguanaTail[1], a3 = a2 + sim.IguanaTail[2];
@@ -1033,16 +1058,16 @@ internal sealed unsafe class Overlay : Form
         float length = IguanaArt.TailLength * dots;
         float x2 = x1 - dir * MathF.Cos(a1 * MathF.PI / 180f) * length, y2 = y1 - MathF.Sin(a1 * MathF.PI / 180f) * length;
         float x3 = x2 - dir * MathF.Cos(a2 * MathF.PI / 180f) * length, y3 = y2 - MathF.Sin(a2 * MathF.PI / 180f) * length;
-        BlitPart(parts.Tail3, x3, y3, a3, 1f, 1f, flip, floor, int.MaxValue);
-        BlitPart(parts.Tail2, x2, y2, a2, 1f, 1f, flip, floor, int.MaxValue);
-        BlitPart(parts.Tail1, x1, y1, a1, 1f, 1f, flip, floor, int.MaxValue);
+        BlitPart(parts.Tail3, x3, y3, a3, 1f, 1f, flip, floor, cutOff);
+        BlitPart(parts.Tail2, x2, y2, a2, 1f, 1f, flip, floor, cutOff);
+        BlitPart(parts.Tail1, x1, y1, a1, 1f, 1f, flip, floor, cutOff);
 
-        BlitPart(parts.Head, JointX(IguanaArt.NeckX, IguanaArt.NeckY), JointY(IguanaArt.NeckX, IguanaArt.NeckY), lean + sim.IguanaHead, 1f, 1f, flip, floor, int.MaxValue);
-        BlitPart(parts.Body, sim.IguanaX, sim.IguanaY, lean, wide, tall, flip, floor, int.MaxValue);
+        BlitPart(sim.IguanaBlink ? parts.HeadBlink : parts.Head, JointX(IguanaArt.NeckX, IguanaArt.NeckY), JointY(IguanaArt.NeckX, IguanaArt.NeckY), lean + sim.IguanaHead, 1f, 1f, flip, floor, cutOff);
+        BlitPart(parts.Body, sim.IguanaX, sim.IguanaY, lean, wide, tall, flip, floor, cutOff);
 
         // And the near legs over the top.
-        BlitPart(parts.Leg, frontX, frontY, lean + sim.IguanaLegs[0], 1f, 1f, flip, floor, int.MaxValue);
-        BlitPart(parts.Leg, backX, backY, lean + sim.IguanaLegs[2], 1f, 1f, flip, floor, int.MaxValue);
+        Leg(0, false);
+        Leg(2, false);
     }
 
     // ---------------------------------------------------------------- Christmas lights

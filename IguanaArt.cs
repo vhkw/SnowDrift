@@ -3,7 +3,8 @@ namespace SnowDrift;
 // The pieces of the iguana puppet.
 internal sealed class IguanaParts
 {
-    public PenguinPart Body = new(), Head = new(), Tail1 = new(), Tail2 = new(), Tail3 = new(), Leg = new(), FarLeg = new();
+    public PenguinPart Body = new(), Head = new(), HeadBlink = new(), Tail1 = new(), Tail2 = new(), Tail3 = new();
+    public PenguinPart Thigh = new(), Shin = new(), FarThigh = new(), FarShin = new();
 }
 
 // Paints the iguana. In Key West, when a cold snap comes, iguanas drop out of the trees; they are not
@@ -22,14 +23,17 @@ internal static class IguanaArt
     public const float TailX = -8.2f, TailY = 0.3f;
     public const float FrontHipX = 5.4f, BackHipX = -5.6f, HipY = 1.8f;
     public const float TailLength = 7.4f;       // from one tail joint to the next
-    public const float LegLength = 6.3f;        // from hip to the sole of the foot
+    public const float ThighLength = 3.6f, ShinLength = 3.5f;   // hip to knee, and knee to the sole of the foot
 
     public static IguanaParts Build(float scale)
     {
         float dots = scale * Size;
         IguanaParts parts = new IguanaParts();
         parts.Body = PenguinArt.Paint(-10.5f, -6.5f, 10.5f, 4.5f, 0f, 0f, dots, Body);
+        _blink = false;
         parts.Head = PenguinArt.Paint(-2f, -4.2f, 8.6f, 6f, 0f, 0f, dots, Head);
+        _blink = true;
+        parts.HeadBlink = PenguinArt.Paint(-2f, -4.2f, 8.6f, 6f, 0f, 0f, dots, Head);
         _from = 2.9f; _to = 2f;
         parts.Tail1 = PenguinArt.Paint(-8.4f, -3.4f, 1.6f, 3.4f, 0f, 0f, dots, Tail);
         _from = 2f; _to = 1.05f;
@@ -37,15 +41,18 @@ internal static class IguanaArt
         _from = 1.05f; _to = 0.15f;
         parts.Tail3 = PenguinArt.Paint(-8.4f, -3.4f, 1.6f, 3.4f, 0f, 0f, dots, Tail);
         _far = false;
-        parts.Leg = PenguinArt.Paint(-2f, -1.8f, 4.6f, 7.6f, 0f, 0f, dots, Leg);
+        parts.Thigh = PenguinArt.Paint(-1.8f, -1.6f, 1.8f, 5.2f, 0f, 0f, dots, Thigh);
+        parts.Shin = PenguinArt.Paint(-1.6f, -1.4f, 4.2f, 5.2f, 0f, 0f, dots, Shin);
         _far = true;
-        parts.FarLeg = PenguinArt.Paint(-2f, -1.8f, 4.6f, 7.6f, 0f, 0f, dots, Leg);
+        parts.FarThigh = PenguinArt.Paint(-1.8f, -1.6f, 1.8f, 5.2f, 0f, 0f, dots, Thigh);
+        parts.FarShin = PenguinArt.Paint(-1.6f, -1.4f, 4.2f, 5.2f, 0f, 0f, dots, Shin);
 
         return parts;
     }
 
     static float _from, _to;    // how thick the length of tail being painted is at each end
     static bool _far;           // painting a leg on the far side, which is in shadow
+    static bool _blink;         // painting the head with its eye shut
 
     static readonly uint Green = PenguinArt.Rgb(96, 172, 72);
     static readonly uint Shade = PenguinArt.Rgb(74, 146, 60);
@@ -94,7 +101,12 @@ internal static class IguanaArt
     {
         float eye = MathF.Sqrt((x - 4.5f) * (x - 4.5f) + (y + 1.5f) * (y + 1.5f));
         if(eye <= 0.95f)
+        {
+            if(_blink)
+                return MathF.Abs(y + 1.5f) < 0.22f ? Line : Green;
+
             return eye <= 0.5f ? PenguinArt.Rgb(20, 20, 24) : PenguinArt.Rgb(250, 214, 90);
+        }
 
         // The neck, running back into the body, then the head itself.
         bool neck = Stroke(x, y, -1f, 0.2f, 2.5f, -0.4f) <= 2.6f;
@@ -138,13 +150,19 @@ internal static class IguanaArt
         return band < 0.4f ? Dark : Green;
     }
 
-    // A leg: thigh down to the knee, shin down to the ankle, and a foot with long toes.
-    static uint Leg(float x, float y)
+    // The legs are in two pieces, each painted hanging straight down from its joint: a thigh from the
+    // hip to the knee, and a shin from the knee to the ankle with a long-toed foot on the end.
+    static uint Thigh(float x, float y)
+    {
+        return Stroke(x, y, 0f, 0f, 0f, ThighLength) <= 1.25f ? (_far ? PenguinArt.Rgb(34, 82, 40) : Dark) : 0u;
+    }
+
+    static uint Shin(float x, float y)
     {
         uint colour = _far ? PenguinArt.Rgb(34, 82, 40) : Dark;
-        if(Stroke(x, y, 0f, 0f, 1.7f, 3f) <= 1.25f || Stroke(x, y, 1.7f, 3f, 0.3f, 5.9f) <= 0.95f)
+        if(Stroke(x, y, 0f, 0f, 0f, ShinLength) <= 0.95f)
             return colour;
-        if(Stroke(x, y, 0.3f, 5.9f, 3.4f, 6.5f) <= 0.5f || Stroke(x, y, 0.3f, 5.9f, 3f, 5.5f) <= 0.4f)
+        if(Stroke(x, y, 0f, ShinLength, 3.2f, ShinLength + 0.5f) <= 0.5f || Stroke(x, y, 0f, ShinLength, 2.8f, ShinLength - 0.6f) <= 0.4f)
             return colour;
 
         return 0;

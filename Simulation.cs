@@ -594,9 +594,12 @@ internal sealed class Simulation
     public float IguanaX, IguanaY;          // the middle of its body, in screen pixels
     public float IguanaLean, IguanaHead, IguanaWide = 1f, IguanaTall = 1f;
     public readonly float[] IguanaTail = new float[3];      // each length of tail, relative to the one before
-    public readonly float[] IguanaLegs = new float[4];      // near front, far front, near back, far back
+    // Where each foot is on screen: near front, far front, near back, far back. The overlay bends each
+    // leg at the knee to reach from the hip to its foot, so a foot planted in the snow stays planted.
+    public readonly float[] IguanaFootX = new float[4], IguanaFootY = new float[4];
+    public bool IguanaBlink;
 
-    float _iguanaT, _iguanaVy, _iguanaStride, _iguanaGround;
+    float _iguanaT, _iguanaVy, _iguanaStride, _iguanaGround, _iguanaBlinkIn = 2f, _iguanaBlinkLeft;
     Spring _igLean, _igHead, _igRise, _igTall, _igFlail, _igGait, _igSplay;
     readonly Spring[] _igTail = new Spring[3];
     double _nextIguana = -1;
@@ -641,7 +644,7 @@ internal sealed class Simulation
             _igTail[i].Set(20f);
 
         IguanaState = IguanaFalling;
-        PoseIguana(0f);
+        PoseIguana(floor, 0f);
     }
 
     // The top of the snow under the iguana. Down in the hole it made, that is the average under its
@@ -718,7 +721,7 @@ internal sealed class Simulation
 
                 _iguanaVy = MathF.Min(_iguanaVy + Gravity * Scale * dt, 600f * Scale);
                 IguanaY += _iguanaVy * dt;
-                if(IguanaY >= IguanaSurface(floor) - 1.5f * dots)
+                if(IguanaY >= MathF.Min(IguanaSurface(floor) - 1.5f * dots, floor.Top - 4.2f * dots))
                     LandIguana(floor);
                 break;
 
@@ -741,7 +744,8 @@ internal sealed class Simulation
             case IguanaShaking:
                 // Up onto its feet and a hard shake from nose to tail, which dies away.
                 float shake = MathF.Sin(t * 40f) * 9f * MathF.Max(0f, 1f - t / IguanaShakeTime) * MathF.Min(1f, t * 6f);
-                lean = shake;
+                // It heaves its front end up out of the hole first, and the rest follows.
+                lean = shake + (t < 0.28f ? -13f : 0f);
                 head = -shake * 1.6f;
                 rise = 5.2f;
                 splay = 0.35f;
@@ -802,30 +806,86 @@ internal sealed class Simulation
             float surface = IguanaSurface(floor, IguanaState != IguanaBuried);
             _iguanaGround += (surface - _iguanaGround) * MathF.Min(1f, 7f * dt);
             IguanaY = _iguanaGround - _igRise.Value * dots;
+
+            // Where the snow is thin it stands on the bar along the bottom of the screen, never down behind it.
+            IguanaY = MathF.Min(IguanaY, floor.Top - Math.Clamp(4.1f + (_igRise.Value - 1.2f) * 0.75f, 4.1f, 7.6f) * dots);
         }
 
-        PoseIguana(t);
+        // It blinks now and then, and screws its eyes shut while it is face down in the snow.
+        _iguanaBlinkIn -= dt;
+        if(_iguanaBlinkIn <= 0f)
+        {
+            _iguanaBlinkLeft = 0.14f;
+            _iguanaBlinkIn = Rand(1.4f, 3.6f);
+        }
+
+        _iguanaBlinkLeft -= dt;
+        IguanaBlink = _iguanaBlinkLeft > 0f || IguanaState == IguanaBuried;
+
+        PoseIguana(floor, t);
     }
 
-    // Copies the springs out to the angles the overlay draws from.
-    void PoseIguana(float t)
+    // Copies the springs out to the angles the overlay draws from, and works out where each foot is.
+    void PoseIguana(Ledge floor, float t)
     {
+        float dots = IguanaDots;
         IguanaLean = _igLean.Value;
         IguanaHead = _igHead.Value;
-        IguanaTall = Math.Clamp(_igTall.Value, 0.6f, 1.3f);
+
+        // Its sides rise and fall a little as it breathes.
+        IguanaTall = Math.Clamp(_igTall.Value + (IguanaState == IguanaFalling ? 0f : 0.03f * MathF.Sin((float)_time * 3.1f)), 0.6f, 1.3f);
         IguanaWide = 1f + (1f - IguanaTall) * 0.6f;
         for(int i = 0; i < 3; i++)
             IguanaTail[i] = _igTail[i].Value;
 
-        // Legs: falling, each paddles at the air in its own time. Trotting, the legs at opposite corners
-        // move together, as a lizard's do. Sprawled in the snow, the front pair reach forward and the back pair trail.
+        float radians = IguanaLean * MathF.PI / 180f;
+        float cos = MathF.Cos(radians), sin = MathF.Sin(radians);
+
+        // On the ground its feet rest a little way down in the snow, but never below the bottom of the screen's drift.
+        float soles = MathF.Min(_iguanaGround + 1.4f * dots, floor.Top);
+        float inAir = Math.Clamp(_igFlail.Value, 0f, 1f);
+        float trot = Math.Clamp(_igGait.Value, 0f, 1f);
+
         for(int i = 0; i < 4; i++)
         {
             bool front = i < 2;
-            bool leads = i == 0 || i == 3;
-            float paddle = _igFlail.Value * 42f * MathF.Sin(t * 13f + i * 1.9f);
-            float step = _igGait.Value * 30f * MathF.Sin(_iguanaStride * MathF.Tau + (leads ? 0f : MathF.PI));
-            IguanaLegs[i] = paddle + step + _igSplay.Value * (front ? -38f : 34f) + (front ? -6f : 8f);
+            float hipX = front ? IguanaArt.FrontHipX : IguanaArt.BackHipX;
+            float hipScreenX = IguanaX + IguanaDir * (hipX * IguanaWide * cos - IguanaArt.HipY * IguanaTall * sin) * dots;
+            float hipScreenY = IguanaY + (hipX * IguanaWide * sin + IguanaArt.HipY * IguanaTall * cos) * dots;
+
+            // Falling: each leg paddles at the air in its own time, hanging from the body.
+            float px = (front ? 1.6f : -1f) + 2.6f * MathF.Sin(t * 12f + i * 1.9f), py = 5f + 1.3f * MathF.Cos(t * 10f + i * 2.3f);
+            float airX = hipScreenX + IguanaDir * (px * cos - py * sin) * dots;
+            float airY = hipScreenY + (px * sin + py * cos) * dots;
+
+            // Standing: feet set a little apart, further apart the more it is sprawled.
+            float standing = (front ? 1.4f : -0.8f) + _igSplay.Value * (front ? 3.6f : -3.6f) + (i % 2 == 1 ? 0.9f : 0f);
+
+            // Trotting: the legs at opposite corners move together, as a lizard's do. A foot is set down
+            // ahead of the hip and stays exactly where it is on the snow while the body travels over it;
+            // then it lifts and swings forward to be set down again.
+            float beat = _iguanaStride + (i == 0 || i == 3 ? 0f : 0.5f);
+            beat -= MathF.Floor(beat);
+            float reach, lift = 0f;
+            if(beat < 0.6f)
+                reach = 3.3f - 6.6f * beat / 0.6f;
+            else
+            {
+                float swing = (beat - 0.6f) / 0.4f;
+                reach = -3.3f + 6.6f * (swing * swing * (3f - 2f * swing));
+                lift = MathF.Sin(swing * MathF.PI) * 2.4f;
+            }
+
+            float along = standing + trot * (reach + (front ? 0.6f : -0.2f) - standing);
+            float groundX = hipScreenX + IguanaDir * along * dots;
+            float groundY = soles - trot * lift * dots;
+
+            IguanaFootX[i] = groundX + (airX - groundX) * inAir;
+            IguanaFootY[i] = groundY + (airY - groundY) * inAir;
+
+            // Once it is down, no foot goes lower than the bottom of the drift, even while its legs are still settling.
+            if(IguanaState != IguanaFalling)
+                IguanaFootY[i] = MathF.Min(IguanaFootY[i], floor.Top);
         }
     }
 
