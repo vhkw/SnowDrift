@@ -89,6 +89,9 @@ internal sealed class SnowApp : ApplicationContext
     readonly ToolStripMenuItem[] _intensityItems = new ToolStripMenuItem[3];
     readonly SteadyMenuItem _updateItem = new("Check for updates");
     readonly ToolStripMenuItem _autoStartItem = new("Start with Windows");
+    readonly ToolStripMenuItem _freezeItem = new("Freeze the screen");
+    Rectangle[] _localBounds = Array.Empty<Rectangle>();
+    Point _lastCursor;
     readonly Settings _settings = Settings.Load();
     SettingsForm? _settingsForm;
     Icon? _icon;
@@ -147,6 +150,11 @@ internal sealed class SnowApp : ApplicationContext
         _overlay.SetArea(area);
         _overlay.BuildArt(scale);
         _sim.Configure(local, work, area.Width, area.Height, scale);
+
+        // A new layout means a new drawing surface, so any frost has to be laid down again.
+        _localBounds = local;
+        if(_freezeItem.Checked)
+            _overlay.Freeze(local, true);
         _layout = LayoutSignature();
     }
 
@@ -189,7 +197,15 @@ internal sealed class SnowApp : ApplicationContext
         }
 
         Native.GetCursorPos(out POINT cursor);
-        _sim.Step(dt, _tracker.Windows, _origin, new Point(cursor.X - _origin.X, cursor.Y - _origin.Y));
+        Point pointer = new Point(cursor.X - _origin.X, cursor.Y - _origin.Y);
+
+        // With the screen frozen, the cursor scrapes the frost off and the shavings fall.
+        int shavings = _overlay.ScrapeFrost(_lastCursor, pointer);
+        _lastCursor = pointer;
+        if(shavings > 0)
+            _sim.Shavings(pointer.X, pointer.Y, shavings);
+
+        _sim.Step(dt, _tracker.Windows, _origin, pointer);
         _overlay.Render(_sim, _fullScreen);
     }
 
@@ -227,6 +243,11 @@ internal sealed class SnowApp : ApplicationContext
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Send snowplow", null, (s, e) => _sim.SendPlows());
         menu.Items.Add("Send penguins", null, (s, e) => _sim.SendPenguins());
+
+        // Ticked, the screen frosts over. Unticked, it thaws.
+        _freezeItem.CheckOnClick = true;
+        _freezeItem.CheckedChanged += OnFreezeChanged;
+        menu.Items.Add(_freezeItem);
         menu.Items.Add("Clear settled snow", null, (s, e) => _sim.ClearSnow());
 
         // If the app file has been moved since this was switched on, point Windows at where it is now.
@@ -307,6 +328,14 @@ internal sealed class SnowApp : ApplicationContext
             key.SetValue("SnowDrift", "\"" + Environment.ProcessPath + "\"");
         else
             key.DeleteValue("SnowDrift", false);
+    }
+
+    void OnFreezeChanged(object? sender, EventArgs e)
+    {
+        if(_freezeItem.Checked)
+            _overlay.Freeze(_localBounds, false);
+        else
+            _overlay.Thaw();
     }
 
     void OnAutoStartChanged(object? sender, EventArgs e)

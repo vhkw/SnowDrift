@@ -8,9 +8,13 @@ Falling snow for the Windows desktop. Snow settles on the tops of open windows a
 - Double-click it. Nothing else needs installing.
 - The first time, Windows shows a blue "Windows protected your PC" box because the file is not digitally signed. Click "More info", then "Run anyway".
 
-A snowflake icon appears in the system tray (the row of small icons by the clock). Click it to pause, change the amount of snow, send the snowplow, send the penguins, clear settled snow, switch on "Start with Windows", open the settings window, check for updates, or exit. The version number is shown at the top of the menu and when hovering over the icon.
+A snowflake icon appears in the system tray (the row of small icons by the clock). Click it to pause, change the amount of snow, send the snowplow, send the penguins, freeze the screen, clear settled snow, switch on "Start with Windows", open the settings window, check for updates, or exit. The version number is shown at the top of the menu and when hovering over the icon.
 
 Keep `SnowDrift.exe` somewhere ordinary such as Documents, Desktop or Downloads, not inside Program Files, so that it can update itself.
+
+## Freeze the screen
+
+"Freeze the screen" in the tray menu frosts every monitor over, creeping in from the edges. Moving the cursor scrapes the frost away and the shavings fall. Clicks still pass through to whatever is underneath, as with the snow. Untick the item to thaw the screen; tick it again for a fresh layer of frost.
 
 ## Settings
 
@@ -46,4 +50,5 @@ dotnet run -c Release
 - `SettingsForm.cs` — the settings window
 - `Simulation.cs` — flakes, drifts, the snowplow, the penguin, the cursor and shake behaviour; tuning values are at the top of the `Simulation` class
 - `WindowTracker.cs` — finds open windows and their stacking order
+- `Frost.cs` — the layer of frost for "Freeze the screen", and scraping it off with the cursor
 - `Native.cs` — declarations for the Windows functions used

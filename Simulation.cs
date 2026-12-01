@@ -749,6 +749,26 @@ internal sealed class Simulation
         return needed;
     }
 
+    // Lets a few shavings of frost fall from where the cursor has just scraped. They fade out in the air.
+    public void Shavings(float x, float y, int count)
+    {
+        for(int i = 0; i < count && FlakeCount < MaxFlakes; i++)
+        {
+            Flake f = default;
+            f.X = x + Rand(-8f, 8f) * Scale;
+            f.Y = y + Rand(-6f, 6f) * Scale;
+            f.Vx = Rand(-70f, 70f) * Scale;
+            f.Vy = Rand(-40f, 60f) * Scale;
+            f.Term = Rand(120f, 200f) * Scale;
+            f.Phase = Rand(0f, MathF.Tau);
+            f.Sway = 0.2f;
+            f.Sprite = (byte)_rng.Next(0, 3);
+            f.Alpha = (byte)Rand(170f, 240f);
+            f.Fading = true;
+            Flakes[FlakeCount++] = f;
+        }
+    }
+
     void AddSpray(float x, float y, int dir)
     {
         if(FlakeCount >= MaxFlakes)

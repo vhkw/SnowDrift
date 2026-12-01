@@ -18,6 +18,10 @@ internal sealed unsafe class Overlay : Form
     uint[] _plow = Array.Empty<uint>();
     int _plowW, _plowH;
     PenguinParts _penguin = new();
+    Frost? _frost;
+    bool _repaintFrost;
+    readonly System.Diagnostics.Stopwatch _frostClock = System.Diagnostics.Stopwatch.StartNew();
+    double _frostLast;
     float _scale = 1f;
     readonly List<Rectangle> _dirty = new();
 
@@ -92,6 +96,7 @@ internal sealed unsafe class Overlay : Form
         _oldBitmap = Native.SelectObject(_memDc, _bitmap);
         _px = (uint*)bits;
         _dirty.Clear();
+        _frost = null;      // the frost was made for the old layout; the app freezes the new one again if it was on
 
         Bounds = area;
         Present();
@@ -325,6 +330,28 @@ internal sealed unsafe class Overlay : Form
         if(_px == null)
             return;
 
+        // While frost is growing in or melting away its whole look changes, so the whole screen is repainted.
+        if(_frost != null)
+        {
+            double now = _frostClock.Elapsed.TotalSeconds;
+            float dt = (float)Math.Clamp(now - _frostLast, 0.0, 0.05);
+            _frostLast = now;
+
+            if(_frost.Advance(dt) || _repaintFrost)
+            {
+                PaintFrost();
+                _dirty.Clear();
+                _repaintFrost = false;
+            }
+
+            if(_frost.Gone)
+            {
+                _frost = null;
+                new Span<uint>(_px, _w * _h).Clear();
+                _dirty.Clear();
+            }
+        }
+
         // Wipe only what was drawn last frame. Clearing every pixel of a 4K screen each frame would be wasteful.
         foreach(Rectangle r in _dirty)
             ClearRect(r);
@@ -371,6 +398,7 @@ internal sealed unsafe class Overlay : Form
 
         new Span<uint>(_px, _w * _h).Clear();
         _dirty.Clear();
+        _repaintFrost = true;   // any frost is put back when drawing resumes
         Present();
     }
 
@@ -400,8 +428,73 @@ internal sealed unsafe class Overlay : Form
         if(x1 <= x0)
             return;
 
+        if(_frost == null)
+        {
+            for(int y = y0; y < y1; y++)
+                new Span<uint>(_px + (nint)y * _w + x0, x1 - x0).Clear();
+
+            return;
+        }
+
+        // With frost on the screen, "wiping" means putting the frost back, not clearing to nothing.
+        byte[] thickness = _frost.Thickness;
+        uint[] shade = _frost.Shade;
         for(int y = y0; y < y1; y++)
-            new Span<uint>(_px + (nint)y * _w + x0, x1 - x0).Clear();
+        {
+            int row = y * _w;
+            uint* line = _px + (nint)row;
+            for(int x = x0; x < x1; x++)
+                line[x] = shade[thickness[row + x]];
+        }
+    }
+
+    // ---------------------------------------------------------------- frost
+
+    // Frosts over the given monitors (in overlay pixels). Normally it creeps in from the edges; with
+    // "instant" it is simply there, which is used to put it back after the monitor layout changes.
+    public void Freeze(Rectangle[] screens, bool instant)
+    {
+        if(_px == null)
+            return;
+
+        _frost = new Frost(_w, _h, screens, _scale);
+        if(instant)
+            _frost.FinishGrowing();
+
+        _frostLast = _frostClock.Elapsed.TotalSeconds;
+        _repaintFrost = true;
+    }
+
+    public void Thaw()
+    {
+        if(_frost != null)
+            _frost.Target = 0f;
+    }
+
+    // Scrapes frost away along the cursor's latest movement. Returns a rough count of the shavings
+    // that came off, so the app can let them fall.
+    public int ScrapeFrost(Point from, Point to)
+    {
+        if(_frost == null || _frost.Target <= 0f)
+            return 0;
+
+        int shavings = _frost.Scrape(from.X, from.Y, to.X, to.Y, out Rectangle touched);
+        if(!touched.IsEmpty)
+            _dirty.Add(touched);
+
+        return shavings;
+    }
+
+    void PaintFrost()
+    {
+        if(_frost == null)
+            return;
+
+        byte[] thickness = _frost.Thickness;
+        uint[] shade = _frost.Shade;
+        int count = _w * _h;
+        for(int i = 0; i < count; i++)
+            _px[i] = shade[thickness[i]];
     }
 
     // The three layers of a drift, oldest at the bottom: pale blue, a lighter blue, then fresh white on top.
