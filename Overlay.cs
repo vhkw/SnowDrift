@@ -562,7 +562,7 @@ internal sealed unsafe class Overlay : Form
                 if(!touched.IsEmpty)
                     _dirty.Add(touched);
 
-                _pile = MathF.Min(_pile + came, 60f);
+                _pile = MathF.Min(_pile + came, 90f);
             }
 
             if(_scraping || distance >= 1.5f)
@@ -593,7 +593,7 @@ internal sealed unsafe class Overlay : Form
         pushY = _pushY;
         half = ScraperArt.BladeHalf * ScraperArt.Size * _scale;
 
-        int count = _pile <= 0f ? 0 : Math.Min(10, (int)MathF.Ceiling(_pile * 0.2f));
+        int count = _pile <= 0f ? 0 : Math.Min(14, (int)MathF.Ceiling(_pile * 0.2f));
         _pile = MathF.Max(0f, _pile - count);
 
         return count;
@@ -627,6 +627,7 @@ internal sealed unsafe class Overlay : Form
             lump.Y = y + ny * along * half + _pushY * ahead;
             lump.Sprite = (byte)(2 + i * 29 % 4);
             lump.Alpha = 245;
+            lump.Ice = i % 3 != 0;      // mostly blue-grey so the heap shows, with some white through it
             DrawFlake(ref lump);
         }
 
@@ -739,6 +740,9 @@ internal sealed unsafe class Overlay : Form
         byte[] alpha = s.Alpha;
         uint strength = f.Alpha;
 
+        // Snow is white. Chips of ice are a blue-grey, so that they show against white frost.
+        uint red = f.Ice ? 108u : 255u, green = f.Ice ? 152u : 255u, blue = f.Ice ? 204u : 255u;
+
         for(int y = 0; y < size; y++)
         {
             uint* row = _px + (nint)(y0 + y) * _w + x0;
@@ -748,14 +752,14 @@ internal sealed unsafe class Overlay : Form
                 if(a == 0)
                     continue;
 
-                // White, blended over whatever is already there. The colour values are stored already
+                // Blended over whatever is already there. The colour values are stored already
                 // multiplied by their transparency, which is the form Windows expects.
                 uint d = row[x];
                 uint inv = 255u - a;
                 uint da = a + (d >> 24) * inv / 255u;
-                uint dr = a + ((d >> 16) & 0xFF) * inv / 255u;
-                uint dg = a + ((d >> 8) & 0xFF) * inv / 255u;
-                uint db = a + (d & 0xFF) * inv / 255u;
+                uint dr = red * a / 255u + ((d >> 16) & 0xFF) * inv / 255u;
+                uint dg = green * a / 255u + ((d >> 8) & 0xFF) * inv / 255u;
+                uint db = blue * a / 255u + (d & 0xFF) * inv / 255u;
                 row[x] = (da << 24) | (dr << 16) | (dg << 8) | db;
             }
         }

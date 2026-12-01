@@ -19,6 +19,8 @@ internal struct Flake
     public byte Alpha;      // how opaque the flake is
     public bool Lands;      // false = falls in front of windows and only settles on the floor
     public IntPtr Skip;     // the window this flake fell off, which it will not settle back onto
+    public bool Ice;        // true = a chip of ice, drawn blue-grey so it shows against white frost
+    public float FadeRate;  // how fast a fading flake fades, in parts of 255 per second (0 = the usual rate)
     public bool Fading;     // true = spray thrown up by the snowplow: it fades out in the air and never lands
 }
 
@@ -381,7 +383,7 @@ internal sealed class Simulation
             bool remove = false;
             if(f.Fading)
             {
-                int alpha = f.Alpha - (int)(280f * dt) - 1;
+                int alpha = f.Alpha - (int)((f.FadeRate > 0f ? f.FadeRate : 280f) * dt) - 1;
                 if(alpha <= 8)
                     remove = true;
                 else
@@ -749,31 +751,34 @@ internal sealed class Simulation
         return needed;
     }
 
-    // Throws off shavings of frost from a scraper's blade. (x, y) is the middle of the blade's edge,
+    // Throws off shavings of ice from a scraper's blade. (x, y) is the middle of the blade's edge,
     // (dirX, dirY) the way it is being pushed, and "half" half the blade's width. The shavings start
-    // along the edge, are shoved ahead of it and squeezed out toward its ends, then drop under their own
-    // weight and fade.
+    // along the edge, are shoved ahead of it and squeezed out toward its ends, then fall down the screen
+    // under their own weight, fading out over a couple of seconds. They are drawn blue-grey, because
+    // white shavings would be invisible against white frost.
     public void Shavings(float x, float y, int count, float dirX, float dirY, float half)
     {
         float nx = -dirY, ny = dirX;
         for(int i = 0; i < count && FlakeCount < MaxFlakes; i++)
         {
             float side = Rand(-1f, 1f);
-            float ahead = Rand(0f, 6f) * Scale;
-            float push = Rand(40f, 170f) * Scale;
-            float squeeze = side * Rand(20f, 110f) * Scale;
+            float ahead = Rand(0f, 8f) * Scale;
+            float push = Rand(50f, 210f) * Scale;
+            float squeeze = side * Rand(30f, 150f) * Scale;
 
             Flake f = default;
             f.X = x + nx * side * half + dirX * ahead;
             f.Y = y + ny * side * half + dirY * ahead;
             f.Vx = dirX * push + nx * squeeze;
-            f.Vy = dirY * push + ny * squeeze - Rand(0f, 40f) * Scale;
-            f.Term = Rand(260f, 420f) * Scale;
+            f.Vy = dirY * push + ny * squeeze - Rand(20f, 110f) * Scale;
+            f.Term = Rand(240f, 430f) * Scale;
             f.Phase = Rand(0f, MathF.Tau);
-            f.Sway = 0.1f;
-            f.Sprite = (byte)_rng.Next(0, 4);
+            f.Sway = 0.25f;
+            f.Sprite = (byte)_rng.Next(1, 6);
             f.Alpha = 255;
             f.Fading = true;
+            f.FadeRate = 55f;
+            f.Ice = true;
             Flakes[FlakeCount++] = f;
         }
     }

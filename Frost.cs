@@ -214,7 +214,7 @@ internal sealed class Frost
 
         touched = Rectangle.FromLTRB(x0 - 1, y0 - 1, x1 + 2, y1 + 2);
 
-        return (int)Math.Min(12, removed / (long)(255f * half * 6f * _scale));
+        return (int)Math.Min(16, removed / (long)(255f * half * 2.2f * _scale));
     }
 
     static float Smooth(float t)
