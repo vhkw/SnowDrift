@@ -65,7 +65,10 @@ internal sealed class SteadyRenderer : ToolStripProfessionalRenderer
 {
     protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
     {
-        if(e.Item is SteadyMenuItem item && item.Shown != null)
+        // A menu item is asked to draw text twice: once for its wording, and once for its keyboard
+        // shortcut, which sits at the right-hand end of the same row and is blank when there is none.
+        // Only the wording is swapped. Swapping both drew the wording twice, one copy over the other.
+        if(e.Item is SteadyMenuItem item && item.Shown != null && e.Text == item.Text)
             e.Text = item.Shown;
 
         base.OnRenderItemText(e);
