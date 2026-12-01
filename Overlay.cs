@@ -29,6 +29,14 @@ internal sealed unsafe class Overlay : Form
     float _pushX = -0.7071f, _pushY = -0.7071f;     // the way the scraper is facing; at rest, up and to the left
     float _pile;                                    // shavings riding on the blade, waiting to fall off
     int _stroke;
+    float _pushSpeed;                               // how fast the scraper is moving, in pixels per second
+    double _lastMove;
+    PenguinPart[] _shards = Array.Empty<PenguinPart>();
+
+    // The "Press esc to exit" reminder, and the monitors it is shown on.
+    uint[] _hint = Array.Empty<uint>();
+    int _hintW, _hintH;
+    Rectangle[] _frostScreens = Array.Empty<Rectangle>();
     readonly System.Diagnostics.Stopwatch _frostClock = System.Diagnostics.Stopwatch.StartNew();
     double _frostLast;
     float _scale = 1f;
@@ -141,6 +149,8 @@ internal sealed unsafe class Overlay : Form
         _plow = PlowArt.Build(scale, out _plowW, out _plowH);
         _penguin = PenguinArt.Build(scale);
         _scraperPart = ScraperArt.Build(scale);
+        _shards = ShardArt.Build(scale);
+        _hint = HintArt.Build(scale, out _hintW, out _hintH);
         _scale = scale;
     }
 
@@ -271,7 +281,7 @@ internal sealed unsafe class Overlay : Form
     // four nearest dots there, which keeps slow movement smooth instead of jumping pixel by pixel.
     // Given a ledge, the piece is kept within that ledge's own window and hidden where another window is
     // in front. It is cut off below the given row.
-    void BlitPart(PenguinPart part, float cx, float cy, float degrees, float wide, float tall, bool flip, Ledge? l, int cutOff)
+    void BlitPart(PenguinPart part, float cx, float cy, float degrees, float wide, float tall, bool flip, Ledge? l, int cutOff, float fade = 1f)
     {
         float radians = degrees * MathF.PI / 180f;
         float cos = MathF.Cos(radians), sin = MathF.Sin(radians);
@@ -316,7 +326,8 @@ internal sealed unsafe class Overlay : Form
                 if((p00 | p10 | p01 | p11) == 0u)
                     continue;
 
-                float w00 = (1f - fu) * (1f - fv), w10 = fu * (1f - fv), w01 = (1f - fu) * fv, w11 = fu * fv;
+                // "fade" thins the whole piece out evenly, by weakening each of the four dots it is blended from.
+                float w00 = (1f - fu) * (1f - fv) * fade, w10 = fu * (1f - fv) * fade, w01 = (1f - fu) * fv * fade, w11 = fu * fv * fade;
                 uint a = (uint)((p00 >> 24) * w00 + (p10 >> 24) * w10 + (p01 >> 24) * w01 + (p11 >> 24) * w11);
                 if(a == 0u)
                     continue;
@@ -395,12 +406,19 @@ internal sealed unsafe class Overlay : Form
             if(hidden.Count > 0 && IsHidden(hidden, (int)f.X, (int)f.Y))
                 continue;
 
-            DrawFlake(ref f);
+            if(f.Shape != 0 && f.Shape <= _shards.Length)
+                DrawShard(ref f);
+            else
+                DrawFlake(ref f);
         }
 
-        // The scraper goes on last, over everything, since it stands in for the pointer.
+        // On a frozen screen: the reminder of how to get out, then the scraper over everything, since it
+        // stands in for the pointer.
         if(_frost != null && _frost.Target > 0f)
+        {
+            DrawHint();
             DrawScraper();
+        }
 
         Present();
     }
@@ -482,6 +500,7 @@ internal sealed unsafe class Overlay : Form
 
         _frostLast = _frostClock.Elapsed.TotalSeconds;
         _repaintFrost = true;
+        _frostScreens = screens;
 
         // The real pointer is swapped for an invisible one, and the scraper is drawn where it would be.
         SetClickThrough(false);
@@ -546,6 +565,13 @@ internal sealed unsafe class Overlay : Form
             float distance = MathF.Sqrt(dx * dx + dy * dy);
             if(distance >= 1.5f)
             {
+                // How fast it is going, smoothed so that one jerky reading does not throw it.
+                double now = _frostClock.Elapsed.TotalSeconds;
+                double since = now - _lastMove;
+                _lastMove = now;
+                if(since > 0.0005 && since < 0.25)
+                    _pushSpeed += (MathF.Min(distance / (float)since, 4000f * _scale) - _pushSpeed) * 0.4f;
+
                 float turn = MathF.Min(1f, distance / (18f * _scale));
                 float x = _pushX + (dx / distance - _pushX) * turn, y = _pushY + (dy / distance - _pushY) * turn;
                 float length = MathF.Sqrt(x * x + y * y);
@@ -583,20 +609,70 @@ internal sealed unsafe class Overlay : Form
         base.OnMouseUp(e);
     }
 
-    // Lets some of the shavings riding on the blade fall off, and says how many, where the blade is, which
-    // way it faces and how wide it is, so the app can set them falling. A fifth of the pile goes each frame,
-    // so it builds up while scraping and trickles away once the scraping stops.
-    public int TakeShavings(out Point at, out float pushX, out float pushY, out float half)
+    // Lets some of the ice riding on the blade come off, and says how much, where the blade is, which way
+    // it faces, how wide it is and how fast it is going, so the app can throw it. A fifth of the heap goes
+    // each frame, so it builds up while scraping and trickles away once the scraping stops.
+    public int TakeShavings(out Point at, out float pushX, out float pushY, out float half, out float speed)
     {
         at = Pointer;
         pushX = _pushX;
         pushY = _pushY;
         half = ScraperArt.BladeHalf * ScraperArt.Size * _scale;
+        speed = _pushSpeed;
+        _pushSpeed *= 0.9f;     // with no fresh movement, it is taken to be slowing to a stop
 
-        int count = _pile <= 0f ? 0 : Math.Min(14, (int)MathF.Ceiling(_pile * 0.2f));
+        int count = _pile <= 0f ? 0 : Math.Min(12, (int)MathF.Ceiling(_pile * 0.2f));
         _pile = MathF.Max(0f, _pile - count);
 
         return count;
+    }
+
+    // A shaving of ice, turned to wherever it has tumbled to. It catches the light as it turns: bright
+    // when it is face-on, faint when it is edge-on, which is what makes falling ice glitter.
+    void DrawShard(ref Flake f)
+    {
+        float glint = 0.55f + 0.45f * MathF.Abs(MathF.Cos(f.Turn * 0.0122f + f.Phase));
+        BlitPart(_shards[f.Shape - 1], f.X, f.Y, f.Turn, 1f, 1f, false, null, int.MaxValue, glint * f.Alpha / 255f);
+    }
+
+    // The reminder at the bottom of each frozen monitor. It comes in as the frost finishes arriving.
+    void DrawHint()
+    {
+        if(_frost == null || _hintW == 0)
+            return;
+
+        float shown = Math.Clamp((_frost.Grown - 0.6f) / 0.4f, 0f, 1f);
+        if(shown <= 0f)
+            return;
+
+        uint strength = (uint)(shown * 255f);
+        foreach(Rectangle s in _frostScreens)
+        {
+            int x0 = s.Left + (s.Width - _hintW) / 2;
+            int y0 = s.Bottom - _hintH - (int)(96f * _scale);
+            if(x0 < 0 || y0 < 0 || x0 + _hintW > _w || y0 + _hintH > _h)
+                continue;
+
+            _dirty.Add(new Rectangle(x0, y0, _hintW, _hintH));
+            for(int y = 0; y < _hintH; y++)
+            {
+                uint* row = _px + (nint)(y0 + y) * _w + x0;
+                for(int x = 0; x < _hintW; x++)
+                {
+                    uint p = _hint[y * _hintW + x];
+                    uint a = (p >> 24) * strength / 255u;
+                    if(a == 0u)
+                        continue;
+
+                    uint d = row[x];
+                    uint inv = 255u - a;
+                    row[x] = ((a + (d >> 24) * inv / 255u) << 24)
+                        | ((((p >> 16) & 0xFF) * strength / 255u + ((d >> 16) & 0xFF) * inv / 255u) << 16)
+                        | ((((p >> 8) & 0xFF) * strength / 255u + ((d >> 8) & 0xFF) * inv / 255u) << 8)
+                        | ((p & 0xFF) * strength / 255u + (d & 0xFF) * inv / 255u);
+                }
+            }
+        }
     }
 
     // Draws the scraper at the pointer, facing the way it is being pushed, with the frost it has scraped

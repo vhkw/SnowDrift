@@ -14,7 +14,7 @@ Keep `SnowDrift.exe` somewhere ordinary such as Documents, Desktop or Downloads,
 
 ## Freeze the screen
 
-"Freeze the screen" in the tray menu frosts every monitor over completely, creeping in from the edges, like a frozen windscreen. The pointer turns into an ice scraper. Hold the left mouse button down and drag to scrape the frost off; the shavings fall. Press Esc to clear the frost.
+"Freeze the screen" in the tray menu frosts every monitor over completely, creeping in from the edges, like a frozen windscreen. The pointer turns into an ice scraper. Hold the left mouse button down and drag to scrape the frost off; shavings of ice tumble down and pile up along the bottom of the screen. A reminder at the bottom of the screen reads "Press esc to exit", and pressing Esc clears the frost.
 
 While the screen is frozen the frost takes the mouse, so nothing underneath can be clicked, including the taskbar and the tray menu. Esc is the way out. The screen cannot be frozen while the snow is paused.
 
@@ -51,7 +51,9 @@ dotnet run -c Release
 - `Settings.cs` — the stored settings and the file they are kept in
 - `SettingsForm.cs` — the settings window
 - `ScraperArt.cs` — paints the ice scraper that replaces the pointer while the screen is frozen
+- `ShardArt.cs` — paints the shavings of ice that come off the scraper
 - `Simulation.cs` — flakes, drifts, the snowplow, the penguin, the cursor and shake behaviour; tuning values are at the top of the `Simulation` class
 - `WindowTracker.cs` — finds open windows and their stacking order
 - `Frost.cs` — the layer of frost for "Freeze the screen", and scraping it off with the cursor
+- `HintArt.cs` — draws the "Press esc to exit" reminder shown on a frozen screen
 - `Native.cs` — declarations for the Windows functions used

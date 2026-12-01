@@ -19,6 +19,9 @@ internal struct Flake
     public byte Alpha;      // how opaque the flake is
     public bool Lands;      // false = falls in front of windows and only settles on the floor
     public IntPtr Skip;     // the window this flake fell off, which it will not settle back onto
+    public byte Shape;      // 0 = a round flake; 1, 2, 3 = a shaving of ice (sliver, curl, chip) that tumbles as it falls
+    public float Turn;      // how far a shaving has turned, in degrees
+    public float TurnRate;  // how fast it is turning, in degrees per second
     public bool Ice;        // true = a chip of ice, drawn blue-grey so it shows against white frost
     public float FadeRate;  // how fast a fading flake fades, in parts of 255 per second (0 = the usual rate)
     public bool Fading;     // true = spray thrown up by the snowplow: it fades out in the air and never lands
@@ -376,6 +379,7 @@ internal sealed class Simulation
 
             float drift = (_wind + MathF.Sin(f.Phase + t * 1.3f) * 14f * Scale) * f.Sway;
             f.Vx += (drift - f.Vx) * ease;
+            f.Turn += f.TurnRate * dt;
 
             f.X += f.Vx * dt;
             f.Y += f.Vy * dt;
@@ -751,34 +755,61 @@ internal sealed class Simulation
         return needed;
     }
 
-    // Throws off shavings of ice from a scraper's blade. (x, y) is the middle of the blade's edge,
-    // (dirX, dirY) the way it is being pushed, and "half" half the blade's width. The shavings start
-    // along the edge, are shoved ahead of it and squeezed out toward its ends, then fall down the screen
-    // under their own weight, fading out over a couple of seconds. They are drawn blue-grey, because
-    // white shavings would be invisible against white frost.
-    public void Shavings(float x, float y, int count, float dirX, float dirY, float half)
+    // Throws off ice from a scraper's blade. (x, y) is the middle of the blade's edge, (dirX, dirY) the
+    // way it is being pushed, "half" half the blade's width and "speed" how fast it is moving.
+    //
+    // The ice peels off along the whole edge and is thrown ahead of the blade, harder the faster the
+    // scraper is going. It comes in three kinds that behave differently:
+    //   - powder: a fine puff that hangs by the blade for a moment and is gone;
+    //   - shavings: slivers and curls that tumble and flutter down;
+    //   - chips: a few heavier pieces that spin fast and drop quickly.
+    // Shavings and chips fall all the way down the screen and pile up along the bottom, as snow does.
+    public void Shavings(float x, float y, int count, float dirX, float dirY, float half, float speed)
     {
         float nx = -dirY, ny = dirX;
         for(int i = 0; i < count && FlakeCount < MaxFlakes; i++)
         {
+            // Where along the edge it comes off, and a direction fanned out a little either side of straight ahead.
             float side = Rand(-1f, 1f);
-            float ahead = Rand(0f, 8f) * Scale;
-            float push = Rand(50f, 210f) * Scale;
-            float squeeze = side * Rand(30f, 150f) * Scale;
+            float fan = Rand(-0.6f, 0.6f) + side * 0.25f;
+            float cos = MathF.Cos(fan), sin = MathF.Sin(fan);
+            float outX = dirX * cos - dirY * sin, outY = dirX * sin + dirY * cos;
+            float kind = Rand();
 
             Flake f = default;
-            f.X = x + nx * side * half + dirX * ahead;
-            f.Y = y + ny * side * half + dirY * ahead;
-            f.Vx = dirX * push + nx * squeeze;
-            f.Vy = dirY * push + ny * squeeze - Rand(20f, 110f) * Scale;
-            f.Term = Rand(240f, 430f) * Scale;
+            f.X = x + nx * side * half + dirX * Rand(0f, 5f) * Scale;
+            f.Y = y + ny * side * half + dirY * Rand(0f, 5f) * Scale;
             f.Phase = Rand(0f, MathF.Tau);
-            f.Sway = 0.25f;
-            f.Sprite = (byte)_rng.Next(1, 6);
-            f.Alpha = 255;
-            f.Fading = true;
-            f.FadeRate = 55f;
-            f.Ice = true;
+
+            if(kind < 0.4f)
+            {
+                float puff = 0.12f * speed + Rand(15f, 70f) * Scale;
+                f.Vx = outX * puff;
+                f.Vy = outY * puff - Rand(0f, 30f) * Scale;
+                f.Term = Rand(45f, 85f) * Scale;
+                f.Sway = 0.8f;
+                f.Sprite = (byte)_rng.Next(0, 2);
+                f.Alpha = (byte)Rand(90f, 150f);
+                f.Fading = true;
+                f.FadeRate = 170f;
+                f.Ice = true;
+            }
+            else
+            {
+                bool chip = kind > 0.9f;
+                float fling = (chip ? 0.45f : 0.3f) * speed + Rand(50f, 190f) * Scale;
+                f.Vx = outX * fling;
+                f.Vy = outY * fling - Rand(20f, 110f) * Scale;
+                f.Term = (chip ? Rand(380f, 520f) : Rand(190f, 330f)) * Scale;
+                f.Sway = chip ? 0.15f : 1.3f;
+                f.Shape = (byte)(chip ? 3 : _rng.Next(1, 3));
+                f.Turn = Rand(0f, 360f);
+                f.TurnRate = (chip ? Rand(420f, 900f) : Rand(160f, 560f)) * (Rand() < 0.5f ? -1f : 1f);
+                f.Sprite = (byte)(chip ? 5 : 3);     // how much it adds to the pile when it lands
+                f.Alpha = 240;
+                f.Grace = 0.25f;
+            }
+
             Flakes[FlakeCount++] = f;
         }
     }

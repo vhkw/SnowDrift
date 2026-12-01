@@ -20,6 +20,7 @@ internal sealed class Frost
     float _grown = -1f;
 
     public bool Gone => Target <= 0f && _grown <= 0f;
+    public float Grown => MathF.Max(0f, _grown);    // 0 = none yet, 1 = fully frozen over
 
     // "screens" are the monitors, in the same pixel coordinates as the overlay.
     public Frost(int width, int height, Rectangle[] screens, float scale)

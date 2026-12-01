@@ -205,9 +205,9 @@ internal sealed class SnowApp : ApplicationContext
 
         // Whatever frost has been scraped off since the last frame falls away as shavings.
         _overlay.Pointer = pointer;
-        int shavings = _overlay.TakeShavings(out Point blade, out float pushX, out float pushY, out float half);
+        int shavings = _overlay.TakeShavings(out Point blade, out float pushX, out float pushY, out float half, out float speed);
         if(shavings > 0)
-            _sim.Shavings(blade.X, blade.Y, shavings, pushX, pushY, half);
+            _sim.Shavings(blade.X, blade.Y, shavings, pushX, pushY, half, speed);
 
         _sim.Step(dt, _tracker.Windows, _origin, pointer);
         _overlay.Render(_sim, _fullScreen);
@@ -250,7 +250,6 @@ internal sealed class SnowApp : ApplicationContext
 
         // Ticked, the screen frosts over. Unticked, it thaws.
         _freezeItem.CheckOnClick = true;
-        _freezeItem.ShortcutKeyDisplayString = "Esc to clear";
         _freezeItem.CheckedChanged += OnFreezeChanged;
         menu.Items.Add(_freezeItem);
         menu.Items.Add("Clear settled snow", null, (s, e) => _sim.ClearSnow());
