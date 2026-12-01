@@ -17,10 +17,7 @@ internal sealed unsafe class Overlay : Form
     readonly Sprite[] _sprites = new Sprite[Simulation.SpriteCount];
     uint[] _plow = Array.Empty<uint>();
     int _plowW, _plowH;
-    uint[] _penguinStand = Array.Empty<uint>();
-    uint[][] _penguinSlides = Array.Empty<uint[]>();
-    uint[][] _penguinPoses = Array.Empty<uint[]>();
-    int _standW, _standH, _slideW, _slideH, _poseW, _poseH;
+    PenguinParts _penguin = new();
     float _scale = 1f;
     readonly List<Rectangle> _dirty = new();
 
@@ -127,9 +124,7 @@ internal sealed unsafe class Overlay : Form
         }
 
         _plow = PlowArt.Build(scale, out _plowW, out _plowH);
-        _penguinStand = PenguinArt.BuildStanding(scale, out _standW, out _standH);
-        _penguinSlides = PenguinArt.BuildSlides(scale, out _slideW, out _slideH);
-        _penguinPoses = PenguinArt.BuildPoses(scale, out _poseW, out _poseH);
+        _penguin = PenguinArt.Build(scale);
         _scale = scale;
     }
 
@@ -173,141 +168,141 @@ internal sealed unsafe class Overlay : Form
         }
     }
 
-    // The penguin on top of a window, in whichever pose its current stage calls for.
+    // The penguin on top of a window, assembled from its separate pieces the way the rig has posed them.
     void DrawPenguin(Ledge l)
     {
         int n = l.H.Length;
         if(n == 0)
             return;
 
+        PenguinRig rig = l.Rig;
+        PenguinParts parts = _penguin;
         int dir = l.PenguinDir;
         int state = l.PenguinState;
-        float t = l.PenguinT;
+        float dots = PenguinArt.Size * _scale;      // screen pixels per unit of the penguin's design grid
 
+        // While it slides, the simulation tracks the tip of its nose; the puppet is built around its hips.
+        float column = l.PenguinPos;
         if(state == Simulation.PenguinSliding)
-        {
-            // On its belly, nose at the penguin's position, lying on the scraped ledge. Its flipper
-            // paddles and its feet flutter, and it rides up a touch as it goes over lumps.
-            int nose = l.Left + (int)l.PenguinPos;
-            uint[] picture = _penguinSlides[(int)(t * 7f) % PenguinArt.SlideFrames];
-            int bump = (int)(MathF.Abs(MathF.Sin(l.PenguinPos * 0.11f / _scale)) * 1.3f * _scale);
-            Blit(picture, _slideW, _slideH, dir > 0 ? nose - _slideW : nose, l.Top - _slideH - bump, dir < 0, l, int.MaxValue);
-            return;
-        }
+            column -= dir * PenguinArt.SlideWidth * dots * 0.6f;
 
-        // On its feet it stands on the surface of the snow, sunk in a little.
-        float surface = l.Top - l.H[Math.Clamp((int)l.PenguinPos, 0, n - 1)] + 1.5f * _scale;
-        float centre = l.Left + l.PenguinPos;
-
-        if(state == Simulation.PenguinRising)
-        {
-            // Rises out of the snow: drawn lower at first, with the part below the surface cut off.
-            float rise = Math.Clamp(t / Simulation.PenguinRiseTime, 0f, 1f);
-            float bottom = surface + (1f - rise) * _standH;
-            Blit(_penguinStand, _standW, _standH, (int)centre - _standW / 2, (int)bottom - _standH, dir < 0, l, (int)surface);
-            return;
-        }
-
-        int frame;
+        // What it is standing or lying on: the top of the snow while on its feet, the bare ledge once it
+        // has scraped the snow away, and a glide from one down to the other during the leap.
+        float surface = l.Top - l.H[Math.Clamp((int)column, 0, n - 1)] + 1.5f * _scale;
         float ground = surface;
-        float lift = 0f;
-        int cutOff = int.MaxValue;
-        float step = l.PenguinPhase / MathF.Tau;
-
-        if(state == Simulation.PenguinWaddling)
-        {
-            frame = PenguinArt.WalkStart + (int)(step * PenguinArt.WalkFrames) % PenguinArt.WalkFrames;
-            lift = MathF.Abs(MathF.Sin(l.PenguinPhase)) * 0.8f * _scale;
-        }
-        else if(state == Simulation.PenguinRunning)
-        {
-            // A jog while it is still building speed, a full sprint once it is most of the way there.
-            // Each stride has a bounce in it, bigger at a sprint.
-            bool sprint = l.PenguinSpeed > 0.6f * Simulation.PenguinTopSpeed * _scale;
-            frame = (sprint ? PenguinArt.SprintStart : PenguinArt.JogStart) + (int)(step * PenguinArt.RunFrames) % PenguinArt.RunFrames;
-            lift = MathF.Abs(MathF.Sin(l.PenguinPhase)) * (sprint ? 2.6f : 1.8f) * _scale;
-        }
+        if(state == Simulation.PenguinSliding || state == Simulation.PenguinGettingUp)
+            ground = l.Top;
         else if(state == Simulation.PenguinDiving)
         {
-            float progress = Math.Clamp(t / Simulation.PenguinDiveTime, 0f, 0.999f);
-            if(progress < Simulation.PenguinCrouchShare)
-                frame = PenguinArt.CrouchFrame;
-            else
-            {
-                // The leap: up and over, coming down from the top of the snow onto the ledge.
-                float flight = (progress - Simulation.PenguinCrouchShare) / (1f - Simulation.PenguinCrouchShare);
-                frame = PenguinArt.DiveStart + (int)(flight * PenguinArt.DiveFrames);
-                lift = MathF.Sin(flight * MathF.PI) * 10f * _scale;
-                ground = surface + (l.Top - surface) * flight * flight;
-            }
-        }
-        else if(state == Simulation.PenguinGettingUp)
-        {
-            // The dive in reverse: from flat on its belly back up onto its feet.
-            float progress = Math.Clamp(t / Simulation.PenguinGetUpTime, 0f, 0.999f);
-            frame = PenguinArt.DiveStart + PenguinArt.DiveFrames - 1 - (int)(progress * PenguinArt.DiveFrames);
-            ground = l.Top;
-        }
-        else if(state == Simulation.PenguinSpreading)
-        {
-            // The flippers come up over the first part, then two little hops of triumph.
-            float progress = Math.Clamp(t / Simulation.PenguinSpreadTime, 0f, 0.999f);
-            float raising = Math.Clamp(progress / 0.3f, 0f, 0.999f);
-            frame = PenguinArt.SpreadStart + (int)(raising * PenguinArt.SpreadFrames);
-            if(progress > 0.3f)
-                lift = MathF.Abs(MathF.Sin((progress - 0.3f) / 0.7f * MathF.Tau)) * 3.5f * _scale;
-        }
-        else
-        {
-            // Topples backwards in full view first. Only once it is nearly flat does it sink behind the top
-            // of the window, by which time the snow it throws up is already in the air around it.
-            float progress = Math.Clamp(t / Simulation.PenguinFallTime, 0f, 0.999f);
-            float tipping = Math.Clamp(progress / Simulation.PenguinFallHold, 0f, 0.999f);
-            float sinking = Math.Clamp((progress - Simulation.PenguinFallHold) / (1f - Simulation.PenguinFallHold), 0f, 1f);
-            frame = PenguinArt.FallStart + (int)(tipping * PenguinArt.FallFrames);
-            ground = surface + sinking * sinking * _poseH * 0.85f;
-            cutOff = (int)surface;
+            float along = Math.Clamp(l.PenguinT / Simulation.PenguinDiveTime, 0f, 1f);
+            float flight = Math.Max(0f, (along - Simulation.PenguinCrouchShare) / (1f - Simulation.PenguinCrouchShare));
+            ground = surface + (l.Top - surface) * flight * flight;
         }
 
-        // The poses share a canvas with the feet at a fixed spot, which is lined up with the penguin's position.
-        int anchor = (int)(PenguinArt.PoseAnchor * PenguinArt.Size * _scale);
-        int x0 = dir > 0 ? (int)centre - anchor : (int)centre - (_poseW - 1 - anchor);
-        Blit(_penguinPoses[frame], _poseW, _poseH, x0, (int)(ground - lift) - _poseH, dir < 0, l, cutOff);
+        // Rising out of the snow and sinking back into it, the part below the surface is not drawn.
+        int cutOff = state == Simulation.PenguinRising || state == Simulation.PenguinFalling ? (int)surface : int.MaxValue;
+        float originX = l.Left + column;
+        float originY = ground + rig.Sink * PenguinArt.Height * dots;
+        bool flip = dir < 0;
+
+        // Turns a point given relative to the hips of an upright penguin into where it is now,
+        // allowing for the body's tilt, squash and stretch.
+        float radians = rig.Lean * MathF.PI / 180f;
+        float cos = MathF.Cos(radians), sin = MathF.Sin(radians);
+        float JointX(float x, float y) => originX + dir * (rig.HipX + x * rig.Wide * cos - y * rig.Tall * sin) * dots;
+        float JointY(float x, float y) => originY + (rig.HipY + x * rig.Wide * sin + y * rig.Tall * cos) * dots;
+
+        float hipX = JointX(0f, 0f), hipY = JointY(0f, 0f);
+        float neckX = JointX(PenguinArt.NeckX, PenguinArt.NeckY), neckY = JointY(PenguinArt.NeckX, PenguinArt.NeckY);
+        float nearX = JointX(PenguinArt.NearShoulderX, PenguinArt.NearShoulderY), nearY = JointY(PenguinArt.NearShoulderX, PenguinArt.NearShoulderY);
+        float farX = JointX(PenguinArt.FarShoulderX, PenguinArt.FarShoulderY), farY = JointY(PenguinArt.FarShoulderX, PenguinArt.FarShoulderY);
+        float tailX = JointX(PenguinArt.TailX, PenguinArt.TailY), tailY = JointY(PenguinArt.TailX, PenguinArt.TailY);
+
+        // The pale outlines go down first, so that no outline is ever drawn across another piece.
+        BlitPart(parts.FlipperRim, farX, farY, rig.Lean + rig.FarWing, 1f, 1f, flip, l, cutOff);
+        BlitPart(parts.BodyRim, hipX, hipY, rig.Lean, rig.Wide, rig.Tall, flip, l, cutOff);
+        BlitPart(parts.HeadRim, neckX, neckY, rig.Lean + rig.Head, 1f, 1f, flip, l, cutOff);
+
+        // Then the pieces themselves, from the back of the penguin to the front.
+        BlitPart(parts.Flipper, farX, farY, rig.Lean + rig.FarWing, 1f, 1f, flip, l, cutOff);
+        BlitPart(parts.Tail, tailX, tailY, rig.Lean + rig.Tail, 1f, 1f, flip, l, cutOff);
+        BlitPart(parts.Body, hipX, hipY, rig.Lean, rig.Wide, rig.Tall, flip, l, cutOff);
+        BlitPart(parts.Foot, originX + dir * rig.Foot0X * dots, originY + rig.Foot0Y * dots, rig.Foot0Turn, 1f, 1f, flip, l, cutOff);
+        BlitPart(parts.Foot, originX + dir * rig.Foot1X * dots, originY + rig.Foot1Y * dots, rig.Foot1Turn, 1f, 1f, flip, l, cutOff);
+        BlitPart(rig.Blink ? parts.HeadBlink : parts.Head, neckX, neckY, rig.Lean + rig.Head, 1f, 1f, flip, l, cutOff);
+
+        // The near flipper lies across the body, so it keeps its own outline to stand out against it.
+        BlitPart(parts.FlipperRim, nearX, nearY, rig.Lean + rig.NearWing, 1f, 1f, flip, l, cutOff);
+        BlitPart(parts.Flipper, nearX, nearY, rig.Lean + rig.NearWing, 1f, 1f, flip, l, cutOff);
     }
 
-    // Draws a picture onto the overlay, optionally mirrored. It is kept within the ledge's own window,
-    // hidden where another window is in front, and cut off below the given row.
-    void Blit(uint[] sprite, int w, int h, int x0, int y0, bool mirror, Ledge l, int cutOff)
+    // Draws one piece of the penguin with its turning point at (cx, cy), turned by the given angle and
+    // squashed or stretched, optionally mirrored. Because the piece can sit at any angle and any fraction
+    // of a pixel, each screen pixel is traced back to where it falls on the piece and blended from the
+    // four nearest dots there, which keeps slow movement smooth instead of jumping pixel by pixel.
+    // The piece is kept within the ledge's own window, hidden where another window is in front, and
+    // cut off below the given row.
+    void BlitPart(PenguinPart part, float cx, float cy, float degrees, float wide, float tall, bool flip, Ledge l, int cutOff)
     {
-        _dirty.Add(new Rectangle(x0, y0, w, h));
+        float radians = degrees * MathF.PI / 180f;
+        float cos = MathF.Cos(radians), sin = MathF.Sin(radians);
+        float reach = part.Reach * MathF.Max(wide, tall) + 2f;
 
-        for(int y = 0; y < h; y++)
+        int x0 = (int)MathF.Floor(cx - reach), x1 = (int)MathF.Ceiling(cx + reach);
+        int y0 = (int)MathF.Floor(cy - reach), y1 = (int)MathF.Ceiling(cy + reach);
+        _dirty.Add(new Rectangle(x0, y0, x1 - x0 + 1, y1 - y0 + 1));
+
+        x0 = Math.Max(x0, Math.Max(0, l.Left));
+        x1 = Math.Min(x1, Math.Min(_w, l.Right) - 1);
+        y0 = Math.Max(y0, 0);
+        y1 = Math.Min(y1, Math.Min(_h, cutOff) - 1);
+
+        uint[] pixels = part.Pixels;
+        int w = part.Width, h = part.Height;
+
+        for(int y = y0; y <= y1; y++)
         {
-            int py = y0 + y;
-            if((uint)py >= (uint)_h || py >= cutOff)
-                continue;
-
-            for(int x = 0; x < w; x++)
+            float dy = y + 0.5f - cy;
+            for(int x = x0; x <= x1; x++)
             {
-                int px = x0 + x;
-                if(px < l.Left || px >= l.Right || (uint)px >= (uint)_w || l.Covered[px - l.Left])
+                if(l.Covered[x - l.Left])
                     continue;
 
-                uint s = sprite[y * w + (mirror ? w - 1 - x : x)];
-                uint a = s >> 24;
-                if(a == 0)
+                float dx = x + 0.5f - cx;
+                if(flip)
+                    dx = -dx;
+
+                // Where this screen pixel falls on the piece.
+                float u = (dx * cos + dy * sin) / wide + part.PivotX - 0.5f;
+                float v = (-dx * sin + dy * cos) / tall + part.PivotY - 0.5f;
+                if(u <= -1f || v <= -1f || u >= w || v >= h)
                     continue;
 
-                uint* p = _px + (nint)py * _w + px;
+                int iu = (int)MathF.Floor(u), iv = (int)MathF.Floor(v);
+                float fu = u - iu, fv = v - iv;
+                uint p00 = (uint)iu < (uint)w && (uint)iv < (uint)h ? pixels[iv * w + iu] : 0u;
+                uint p10 = (uint)(iu + 1) < (uint)w && (uint)iv < (uint)h ? pixels[iv * w + iu + 1] : 0u;
+                uint p01 = (uint)iu < (uint)w && (uint)(iv + 1) < (uint)h ? pixels[(iv + 1) * w + iu] : 0u;
+                uint p11 = (uint)(iu + 1) < (uint)w && (uint)(iv + 1) < (uint)h ? pixels[(iv + 1) * w + iu + 1] : 0u;
+                if((p00 | p10 | p01 | p11) == 0u)
+                    continue;
+
+                float w00 = (1f - fu) * (1f - fv), w10 = fu * (1f - fv), w01 = (1f - fu) * fv, w11 = fu * fv;
+                uint a = (uint)((p00 >> 24) * w00 + (p10 >> 24) * w10 + (p01 >> 24) * w01 + (p11 >> 24) * w11);
+                if(a == 0u)
+                    continue;
+
+                uint r = (uint)(((p00 >> 16) & 0xFF) * w00 + ((p10 >> 16) & 0xFF) * w10 + ((p01 >> 16) & 0xFF) * w01 + ((p11 >> 16) & 0xFF) * w11);
+                uint g = (uint)(((p00 >> 8) & 0xFF) * w00 + ((p10 >> 8) & 0xFF) * w10 + ((p01 >> 8) & 0xFF) * w01 + ((p11 >> 8) & 0xFF) * w11);
+                uint b = (uint)((p00 & 0xFF) * w00 + (p10 & 0xFF) * w10 + (p01 & 0xFF) * w01 + (p11 & 0xFF) * w11);
+
+                uint* p = _px + (nint)y * _w + x;
                 uint d = *p;
                 uint inv = 255u - a;
-                uint sr = ((s >> 16) & 0xFF) * a / 255u;
-                uint sg = ((s >> 8) & 0xFF) * a / 255u;
-                uint sb = (s & 0xFF) * a / 255u;
                 *p = ((a + (d >> 24) * inv / 255u) << 24)
-                    | ((sr + ((d >> 16) & 0xFF) * inv / 255u) << 16)
-                    | ((sg + ((d >> 8) & 0xFF) * inv / 255u) << 8)
-                    | (sb + (d & 0xFF) * inv / 255u);
+                    | ((r + ((d >> 16) & 0xFF) * inv / 255u) << 16)
+                    | ((g + ((d >> 8) & 0xFF) * inv / 255u) << 8)
+                    | (b + (d & 0xFF) * inv / 255u);
             }
         }
     }

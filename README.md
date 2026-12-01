@@ -39,7 +39,8 @@ dotnet run -c Release
 - `Program.cs` — start-up, the tray icon and the frame timer
 - `Updater.cs` — finds newer releases on GitHub and installs them
 - `Overlay.cs` — the transparent click-through window and all drawing
-- `PenguinArt.cs` — draws the penguin from simple shapes
+- `PenguinArt.cs` — paints the penguin's separate pieces (head, body, flippers, feet, tail) from simple shapes
+- `PenguinRig.cs` — moves those pieces every frame like a jointed puppet, with springs easing each movement into the next
 - `PlowArt.cs` — draws the snowplow truck from simple shapes
 - `Settings.cs` — the stored settings and the file they are kept in
 - `SettingsForm.cs` — the settings window

@@ -89,6 +89,7 @@ internal sealed class Ledge
     public float PenguinSpeed;                   // how fast it is moving, in pixels per second
     public float PenguinPhase;                   // where it is in its step, so the feet keep pace with the ground
     public int PenguinFrom, PenguinTo;           // the stretch of the ledge it has to itself, first and last column
+    public readonly PenguinRig Rig = new();      // where each piece of the penguin puppet is right now
     public ShakeDetector ShakeX, ShakeY;
 
     // Snowplow. Only floors have one.
@@ -778,6 +779,7 @@ internal sealed class Simulation
         l.PenguinFrom = from;
         l.PenguinTo = to;
         l.PenguinPos = l.PenguinDir > 0 ? from + inset : to - inset;
+        l.Rig.Reset();
     }
 
     // Finds the penguin's runway: the longest stretch of the window top with no other window in front
@@ -860,14 +862,16 @@ internal sealed class Simulation
             case PenguinRunning:
                 // Picks up speed, then dives once it is going flat out or is running out of window.
                 l.PenguinSpeed = MathF.Min(PenguinTopSpeed * Scale, l.PenguinSpeed + 300f * Scale * dt);
-                StepPenguin(l, dt, 26f);
+
+                // Its steps lengthen as it speeds up, so its feet quicken without becoming a blur.
+                StepPenguin(l, dt, 26f + 22f * l.PenguinSpeed / (PenguinTopSpeed * Scale));
                 KickSnow(l);
                 if(l.PenguinSpeed >= PenguinTopSpeed * Scale || (end - l.PenguinPos) * dir < reach + 110f * Scale)
                     NextPenguinStage(l, PenguinDiving);
                 break;
 
             case PenguinDiving:
-                StepPenguin(l, dt, 26f);
+                StepPenguin(l, dt, 48f);
                 KickSnow(l);
                 if(l.PenguinT >= PenguinDiveTime)
                 {
@@ -923,6 +927,10 @@ internal sealed class Simulation
         }
 
         l.PenguinPos = Math.Clamp(l.PenguinPos, 0f, n - 1);
+
+        // Move the puppet's joints for this frame.
+        if(l.PenguinState != 0)
+            l.Rig.Update(l.PenguinState, l.PenguinT, l.PenguinPhase, l.PenguinSpeed / (PenguinTopSpeed * Scale), dt);
     }
 
     // On its feet, the penguin kicks the snow out from behind it as it goes, so the stretch it walks and
