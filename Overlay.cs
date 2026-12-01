@@ -416,6 +416,13 @@ internal sealed unsafe class Overlay : Form
             if(l.PenguinState != 0)
                 DrawPenguin(l);
 
+            // Penguins in a snowball fight borrow the window's own penguin for a moment to be drawn.
+            foreach(Simulation.Fighter f in sim.Fighters)
+            {
+                if(f.L == l)
+                    DrawFighter(f);
+            }
+
             // Likewise the iguana, which lands in the drift along the bottom of the screen.
             if(sim.IguanaState != 0 && sim.IguanaFloor == l)
                 DrawIguana(sim, l);
@@ -431,6 +438,8 @@ internal sealed unsafe class Overlay : Form
             if(l.PlowActive)
                 DrawPlow(l);
         }
+
+        DrawSnowballs(sim, hidden);
 
         // The lights hang in front of the windows but behind the falling snow.
         if(_lightsOn)
@@ -963,6 +972,33 @@ internal sealed unsafe class Overlay : Form
         }
 
         _px = null;
+    }
+
+    // A penguin in a snowball fight is drawn by the same routine as any other. That routine reads the
+    // penguin from the window it is on, so the fighter is put there, drawn, and what was there put back.
+    void DrawFighter(Simulation.Fighter f)
+    {
+        Ledge l = f.L;
+        (int state, float pos, int dir, float t, PenguinRig rig) = (l.PenguinState, l.PenguinPos, l.PenguinDir, l.PenguinT, l.Rig);
+        (l.PenguinState, l.PenguinPos, l.PenguinDir, l.PenguinT, l.Rig) = (f.State, f.Pos, f.Dir, f.T, f.Rig);
+        DrawPenguin(l);
+        (l.PenguinState, l.PenguinPos, l.PenguinDir, l.PenguinT, l.Rig) = (state, pos, dir, t, rig);
+    }
+
+    // Snowballs in the air: a white ball with a blue-grey edge and shadow side, so it shows on any background.
+    void DrawSnowballs(Simulation sim, List<Rectangle> hidden)
+    {
+        float r = 3.4f * _scale;
+        foreach(Simulation.Snowball ball in sim.Snowballs)
+        {
+            if(IsHidden(hidden, (int)ball.X, (int)ball.Y))
+                continue;
+
+            _dirty.Add(new Rectangle((int)(ball.X - r) - 3, (int)(ball.Y - r) - 3, (int)(2f * r) + 7, (int)(2f * r) + 7));
+            Disc(ball.X, ball.Y, r + 0.9f * _scale, r + 0.9f * _scale, 0x8FA6C8, 1f, false);
+            Disc(ball.X, ball.Y, r, r, 0xDCE6F5, 1f, false);
+            Disc(ball.X - 0.6f * _scale, ball.Y - 0.7f * _scale, r * 0.72f, r * 0.72f, 0xFFFFFF, 1f, false);
+        }
     }
 
     IguanaParts _iguana = new();

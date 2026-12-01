@@ -94,7 +94,7 @@ internal sealed class Ledge
     public float PenguinSpeed;                   // how fast it is moving, in pixels per second
     public float PenguinPhase;                   // where it is in its step, so the feet keep pace with the ground
     public int PenguinFrom, PenguinTo;           // the stretch of the ledge it has to itself, first and last column
-    public readonly PenguinRig Rig = new();      // where each piece of the penguin puppet is right now
+    public PenguinRig Rig = new();      // where each piece of the penguin puppet is right now
     public ShakeDetector ShakeX, ShakeY;
 
     // Snowplow. Only floors have one.
@@ -150,6 +150,8 @@ internal sealed class Simulation
     public const int PenguinSpreading = 7;  // throws its flippers wide
     public const int PenguinFalling = 8;    // topples over backwards and vanishes in a puff of snow
     public const int PenguinWindingUp = 9;  // the other ending: crouches down, gathering itself
+    public const int PenguinStanding = 11, PenguinThrowing = 12, PenguinHit = 13, PenguinDucking = 14;    // the snowball fight
+    public const float PenguinThrowRelease = 0.3f, PenguinThrowTime = 0.62f, PenguinHitTime = 0.75f, PenguinDuckTime = 0.5f;
     public const int PenguinFlipping = 10;  // leaps, somersaults and dives head first into the snow
     public const float PenguinRiseTime = 0.45f;
     public const float PenguinDiveTime = 0.42f;
@@ -283,6 +285,277 @@ internal sealed class Simulation
         }
 
         RunIguana(dt);
+        RunFight(dt);
+    }
+
+    // ---------------------------------------------------------------- the snowball fight
+
+    // One penguin in a snowball fight. It has its own puppet and stands at one spot on top of a window.
+    public sealed class Fighter
+    {
+        public Ledge L = null!;
+        public float Pos;           // how far along the window it stands
+        public int Dir = 1;         // which way it faces: toward the other one
+        public int State;
+        public float T;
+        public int Thrown;
+        public bool Released;
+        public float Wait;
+        public PenguinRig Rig = new();
+    }
+
+    public struct Snowball
+    {
+        public float X, Y, Vx, Vy, Age;
+        public int Target;
+    }
+
+    public readonly List<Fighter> Fighters = new();
+    public readonly List<Snowball> Snowballs = new();
+    const int FightThrows = 5;
+    const float SnowballGravity = 900f;
+    double _nextFight = -1;
+
+    // Two penguins pop up, on two different windows if there are two, otherwise at either end of one,
+    // and throw snowballs at each other. Some hit and some sail past. After a few throws each they duck
+    // back down again.
+    public void StartSnowballFight()
+    {
+        if(Fighters.Count > 0)
+            return;
+
+        // Windows with a clear stretch of top to stand on, widest first.
+        List<Ledge> tops = Ledges.FindAll(l => !l.IsFloor && l.PenguinState == 0 && l.Width >= (int)(140f * Scale) && ClearSpot(l, 0.5f) >= 0);
+        tops.Sort((a, b) => b.Width.CompareTo(a.Width));
+
+        if(tops.Count >= 2)
+        {
+            // Each stands a third of the way in from the end nearest the other.
+            Ledge one = tops[0], two = tops[1];
+            bool oneIsLeft = one.Left + one.Width / 2 <= two.Left + two.Width / 2;
+            AddFighter(one, oneIsLeft ? 0.7f : 0.3f);
+            AddFighter(two, oneIsLeft ? 0.3f : 0.7f);
+        }
+        else if(tops.Count == 1 && tops[0].Width >= (int)(380f * Scale))
+        {
+            AddFighter(tops[0], 0.1f);
+            AddFighter(tops[0], 0.9f);
+        }
+
+        if(Fighters.Count != 2 || Fighters[0].Pos < 0 || Fighters[1].Pos < 0)
+        {
+            Fighters.Clear();
+            return;
+        }
+
+        for(int i = 0; i < 2; i++)
+        {
+            Fighter me = Fighters[i], other = Fighters[1 - i];
+            me.Dir = other.L.Left + other.Pos >= me.L.Left + me.Pos ? 1 : -1;
+            me.Wait = 0.5f + i * 0.7f;
+        }
+    }
+
+    // The spot nearest to "share" of the way along a window that is not hidden behind another window, or -1.
+    int ClearSpot(Ledge l, float share)
+    {
+        int n = l.H.Length;
+        int want = Math.Clamp((int)(n * share), 0, n - 1);
+        int margin = (int)(26f * Scale);
+        for(int step = 0; step < n; step += 4)
+        {
+            foreach(int k in new[] { want + step, want - step })
+            {
+                if(k >= margin && k < n - margin && !l.Covered[k])
+                    return k;
+            }
+        }
+
+        return -1;
+    }
+
+    void AddFighter(Ledge l, float share)
+    {
+        Fighter f = new Fighter();
+        f.L = l;
+        f.Pos = ClearSpot(l, share);
+        f.State = PenguinRising;
+        f.Rig.Reset();
+        Fighters.Add(f);
+    }
+
+    // Where a fighter's middle is on screen, for aiming at and for telling a hit.
+    void FighterMiddle(Fighter f, out float x, out float y)
+    {
+        x = f.L.Left + f.Pos;
+        y = f.L.Top - 13f * PenguinArt.Size * Scale;
+    }
+
+    void RunFight(float dt)
+    {
+        // Left to themselves, a fight breaks out every so often, as long as penguins are allowed to come unasked.
+        if(_nextFight < 0)
+            _nextFight = _time + Rand(300f, 700f);
+
+        if(Fighters.Count == 0)
+        {
+            if(AutoPenguin && _time >= _nextFight)
+            {
+                _nextFight = _time + Rand(500f, 1000f);
+                StartSnowballFight();
+            }
+
+            return;
+        }
+
+        // If either window has gone, or a penguin's spot has been covered up, the fight is called off.
+        foreach(Fighter f in Fighters)
+        {
+            int at = (int)f.Pos;
+            if(!Ledges.Contains(f.L) || at < 0 || at >= f.L.H.Length || f.L.Covered[at])
+            {
+                Fighters.Clear();
+                Snowballs.Clear();
+                return;
+            }
+        }
+
+        bool allDone = Snowballs.Count == 0;
+        for(int i = 0; i < 2; i++)
+        {
+            Fighter f = Fighters[i];
+            f.T += dt;
+            switch(f.State)
+            {
+                case PenguinRising:
+                    if(f.T >= PenguinRiseTime + 0.25f)
+                        SetFighter(f, PenguinStanding);
+                    break;
+
+                case PenguinStanding:
+                    f.Wait -= dt;
+                    if(f.Thrown < FightThrows && f.Wait <= 0f)
+                        SetFighter(f, PenguinThrowing);
+                    break;
+
+                case PenguinThrowing:
+                    if(!f.Released && f.T >= PenguinThrowRelease + 0.04f)
+                    {
+                        f.Released = true;
+                        f.Thrown++;
+                        Throw(f, 1 - i);
+                    }
+
+                    if(f.T >= PenguinThrowTime)
+                    {
+                        f.Wait = Rand(0.7f, 1.7f);
+                        SetFighter(f, PenguinStanding);
+                    }
+                    break;
+
+                case PenguinHit:
+                    if(f.T >= PenguinHitTime)
+                    {
+                        // Being hit makes it want to throw one straight back.
+                        f.Wait = MathF.Min(f.Wait, Rand(0.15f, 0.5f));
+                        SetFighter(f, PenguinStanding);
+                    }
+                    break;
+            }
+
+            if(f.State != PenguinStanding || f.Thrown < FightThrows)
+                allDone = false;
+
+            f.Rig.Update(f.State, f.T, 0f, 0f, dt);
+        }
+
+        // Once both have thrown their last and nothing is in the air, they go back down together.
+        if(allDone)
+        {
+            foreach(Fighter f in Fighters)
+                SetFighter(f, PenguinDucking);
+        }
+        else if(Fighters[0].State == PenguinDucking && Fighters[0].T >= PenguinDuckTime + 0.1f)
+        {
+            Fighters.Clear();
+            Snowballs.Clear();
+            return;
+        }
+
+        MoveSnowballs(dt);
+    }
+
+    void SetFighter(Fighter f, int state)
+    {
+        f.State = state;
+        f.T = 0f;
+        f.Released = false;
+    }
+
+    // Lobs a snowball from one fighter toward the other. About two in three are on target; the rest
+    // are thrown too hard or too soft and miss.
+    void Throw(Fighter from, int target)
+    {
+        float dots = PenguinArt.Size * Scale;
+        FighterMiddle(Fighters[target], out float tx, out float ty);
+        float x = from.L.Left + from.Pos + from.Dir * 7f * dots;
+        float y = from.L.Top - 21f * dots;
+
+        float off = Rand() < 0.66f ? Rand(-4f, 4f) * dots : (Rand() < 0.5f ? -1f : 1f) * Rand(16f, 44f) * dots;
+        tx += from.Dir * off;
+        ty -= 3f * dots;
+
+        // A longer throw is given longer in the air, which makes it a higher lob.
+        float time = Math.Clamp(MathF.Abs(tx - x) / (430f * Scale), 0.55f, 1.25f);
+        Snowball ball = default;
+        ball.X = x;
+        ball.Y = y;
+        ball.Vx = (tx - x) / time;
+        ball.Vy = (ty - y) / time - 0.5f * SnowballGravity * Scale * time;
+        ball.Target = target;
+        Snowballs.Add(ball);
+    }
+
+    void MoveSnowballs(float dt)
+    {
+        float dots = PenguinArt.Size * Scale;
+        for(int i = Snowballs.Count - 1; i >= 0; i--)
+        {
+            Snowball ball = Snowballs[i];
+            ball.Age += dt;
+            ball.Vy += SnowballGravity * Scale * dt;
+            ball.X += ball.Vx * dt;
+            ball.Y += ball.Vy * dt;
+
+            Fighter target = Fighters[ball.Target];
+            FighterMiddle(target, out float tx, out float ty);
+            bool standing = target.State == PenguinStanding || target.State == PenguinThrowing || target.State == PenguinHit;
+            bool hit = standing && MathF.Abs(ball.X - tx) < 7f * dots && MathF.Abs(ball.Y - ty) < 11f * dots;
+
+            // A miss carries on until it is well below the window it was aimed at, or has been in the air too long.
+            bool spent = ball.Age > 3f || ball.Y > target.L.Top + 6f * Scale && ball.Vy > 0f;
+            if(hit || spent)
+            {
+                // It bursts: on a penguin, into a good splat thrown back the way the ball was going;
+                // otherwise into a few flakes that carry on down.
+                int flakes = hit ? 16 : 5;
+                for(int n = 0; n < flakes; n++)
+                {
+                    if(hit)
+                        AddLoose(ball.X + Rand(-4f, 4f) * dots, ball.Y + Rand(-5f, 5f) * dots, ball.Vx * Rand(-0.25f, 0.35f) + Rand(-90f, 90f) * Scale, -Rand(20f, 210f) * Scale, true, 0.3f);
+                    else
+                        AddLoose(ball.X, ball.Y, ball.Vx * Rand(0.2f, 0.6f), ball.Vy * Rand(0.2f, 0.5f), true, 0.1f);
+                }
+
+                if(hit && target.State != PenguinHit)
+                    SetFighter(target, PenguinHit);
+
+                Snowballs.RemoveAt(i);
+                continue;
+            }
+
+            Snowballs[i] = ball;
+        }
     }
 
     // ---------------------------------------------------------------- the iguana
@@ -1137,7 +1410,7 @@ internal sealed class Simulation
 
     void StartPenguin(Ledge l)
     {
-        if(l.PenguinState != 0 || !FindRunway(l, out int from, out int to))
+        if(l.PenguinState != 0 || Fighters.Exists(f => f.L == l) || !FindRunway(l, out int from, out int to))
             return;
 
         float inset = 22f * Scale;

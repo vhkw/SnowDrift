@@ -20,6 +20,8 @@ While the screen is frozen the frost takes the mouse, so nothing underneath can 
 
 "Christmas lights" in the tray menu hangs a string of twinkling coloured bulbs along the top of each monitor. The choice is remembered.
 
+Every so often two penguins pop up and have a snowball fight: on two different windows if two are open, otherwise at either end of one wide window. Some snowballs hit and some sail past, and after five throws each they duck back down. "Start a snowball fight" in the tray menu sets one off straight away, and switching off automatic penguins in Settings stops the unprompted ones.
+
 Once in a long while (every ten to twenty minutes) a cold-stunned iguana drops from the top of the screen, as they do from the trees in Key West on a cold morning. It lands belly-first in the snow, which flies up all around it, then climbs out of the hole it has made, shakes itself off, has a look about and trots away. "Drop an iguana" in the tray menu sends one straight away.
 
 ## Settings

@@ -232,6 +232,56 @@ internal sealed class PenguinRig
                 level = 0f;
                 break;
 
+            case Simulation.PenguinStanding:
+                // Waiting its turn in a snowball fight: upright, flippers a little out, tail going.
+                near = 24f;
+                far = 18f;
+                wag = 6f;
+                head = -3f;
+                break;
+
+            case Simulation.PenguinThrowing:
+                if(t < Simulation.PenguinThrowRelease)
+                {
+                    // The wind-up: it rocks back with the throwing flipper cocked high behind it.
+                    lean = -15f;
+                    tall = 0.94f;
+                    near = 158f;
+                    far = -30f;
+                    head = -6f;
+                }
+                else
+                {
+                    // And the throw: the whole body snaps forward and the flipper comes through after it.
+                    lean = 17f;
+                    tall = 1.06f;
+                    near = -82f;
+                    far = 40f;
+                }
+
+                break;
+
+            case Simulation.PenguinHit:
+                // Splat. It rocks back on its heels, flippers flailing, eyes screwed shut.
+                lean = t < 0.3f ? -24f : -4f;
+                near = 70f;
+                far = -60f;
+                head = t < 0.3f ? 14f : 0f;
+                windmill = t < 0.4f ? 11f : 0f;
+                shake = 9f * MathF.Sin(t * 36f) * MathF.Exp(-t * 5f);
+                eyesShut = t < 0.5f;
+                break;
+
+            case Simulation.PenguinDucking:
+            {
+                // The fight is over: down it goes behind the window again.
+                float down = Math.Clamp(t / Simulation.PenguinDuckTime, 0f, 1f);
+                sink = down * down;
+                near = 30f;
+                far = 26f;
+                break;
+            }
+
             default:
             {
                 // The leap: up it goes, tucked into a ball for one and a half turns, then it straightens
