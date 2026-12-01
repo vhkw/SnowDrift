@@ -579,14 +579,15 @@ internal sealed class Simulation
     // ---------------------------------------------------------------- the iguana
 
     // Once in a long while an iguana drops from the top of a screen, legs and tail flailing, and lands
-    // belly-first in the snow, which flies up all around it. It struggles up out of the hole it has
-    // made, shakes the snow off, has a look about, and then trots away off the edge of the screen.
+    // belly-first in the snow, which flies up all around it. It lies there a while as if asleep, then
+    // gets up out of the hole it has made, shakes the snow off, has a look about, and walks away off
+    // the edge of the screen.
     //
     // It is a puppet, like the penguin. Each stage only sets targets, and springs carry every joint
     // toward them, so nothing snaps from one pose to the next. Angles are in degrees for an iguana
     // facing right, positive tipping its nose down; distances are in its own design grid.
-    public const int IguanaFalling = 1, IguanaBuried = 2, IguanaShaking = 3, IguanaLooking = 4, IguanaRunning = 5;
-    const float IguanaBuriedTime = 0.7f, IguanaShakeTime = 0.9f, IguanaLookTime = 1.3f;
+    public const int IguanaFalling = 1, IguanaBuried = 2, IguanaShaking = 3, IguanaLooking = 4, IguanaRunning = 5, IguanaSleeping = 6;
+    const float IguanaBuriedTime = 0.7f, IguanaSleepTime = 4.5f, IguanaShakeTime = 0.9f, IguanaLookTime = 1.3f;
 
     public int IguanaState;
     public int IguanaDir = 1;
@@ -776,6 +777,20 @@ internal sealed class Simulation
                     IguanaPuff(floor, 5, 30f, 0.8f);
 
                 if(t >= IguanaBuriedTime)
+                    NextIguanaStage(IguanaSleeping);
+                break;
+
+            case IguanaSleeping:
+                // It stays where it landed for a while, flat on its belly with its chin on the snow and
+                // its eyes shut, breathing slowly, as a cold iguana does until it has warmed through.
+                // Toward the end it stirs: the head lifts a little and the tail gives a twitch.
+                bool stirring = t > IguanaSleepTime - 0.9f;
+                lean = 3f;
+                head = stirring ? 2f : 13f;
+                rise = 2.4f;
+                splay = 0.75f;
+                tailUp = stirring ? 6f * MathF.Sin(t * 16f) : -7f;
+                if(t >= IguanaSleepTime)
                     NextIguanaStage(IguanaShaking);
                 break;
 
@@ -806,7 +821,7 @@ internal sealed class Simulation
             default:
                 // Off it trots, body swaying, until it is off the edge of the screen.
                 // Fleeing, it runs flat out with its head up, well clear of the plow's own speed.
-                float speed = (_iguanaFleeing ? MathF.Min(290f, 150f + t * 420f) : MathF.Min(170f, 50f + t * 210f)) * Scale;
+                float speed = (_iguanaFleeing ? MathF.Min(290f, 150f + t * 420f) : MathF.Min(105f, 35f + t * 110f)) * Scale;
                 IguanaX += IguanaDir * speed * dt;
                 _iguanaStride += speed * dt / (11f * dots);
                 gait = 1f;
@@ -859,7 +874,7 @@ internal sealed class Simulation
         }
 
         _iguanaBlinkLeft -= dt;
-        IguanaBlink = _iguanaBlinkLeft > 0f || IguanaState == IguanaBuried;
+        IguanaBlink = _iguanaBlinkLeft > 0f || IguanaState == IguanaBuried || (IguanaState == IguanaSleeping && _iguanaT < IguanaSleepTime - 0.7f);
 
         PoseIguana(floor, t);
     }
@@ -872,7 +887,9 @@ internal sealed class Simulation
         IguanaHead = _igHead.Value;
 
         // Its sides rise and fall a little as it breathes.
-        IguanaTall = Math.Clamp(_igTall.Value + (IguanaState == IguanaFalling ? 0f : 0.03f * MathF.Sin((float)_time * 3.1f)), 0.6f, 1.3f);
+        // Asleep, the breaths are slower and deeper.
+        float breath = IguanaState == IguanaFalling ? 0f : IguanaState == IguanaSleeping ? 0.07f * MathF.Sin((float)_time * 1.9f) : 0.03f * MathF.Sin((float)_time * 3.1f);
+        IguanaTall = Math.Clamp(_igTall.Value + breath, 0.6f, 1.3f);
         IguanaWide = 1f + (1f - IguanaTall) * 0.6f;
         for(int i = 0; i < 3; i++)
             IguanaTail[i] = _igTail[i].Value;
