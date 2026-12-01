@@ -1136,10 +1136,20 @@ internal sealed class Simulation
             l.PenguinCarried -= flake;
             if(!hidden)
             {
-                // While sliding, the snow sprays up behind it like a wake, leaving the penguin itself in view.
-                // At the end of the run it goes forward, over the edge of the window.
+                // At the end of the run the snow goes forward, over the edge of the window.
                 if(atEnd)
                     AddLoose(x + dir * Rand(0f, 10f) * Scale, l.Top - Rand(3f, 15f) * Scale, dir * Rand(40f, 170f) * Scale, -Rand(50f, 170f) * Scale, true, 0.15f, l.Hwnd);
+                else if(Rand() < 0.75f)
+                {
+                    // While sliding it ploughs through the snow: the heap at its chest bursts upward, and
+                    // because the penguin keeps going, the snow comes down behind it, having passed over
+                    // its head. Some of that settles back on the window as a light dusting; the rest
+                    // drops past the front of the window.
+                    bool settles = Rand() < 0.35f;
+                    AddLoose(x + dir * Rand(2f, 16f) * Scale, l.Top - Rand(8f, 18f) * Scale, dir * Rand(-30f, 70f) * Scale, -Rand(130f, 235f) * Scale, true, settles ? 0.4f : 0.15f, settles ? default : l.Hwnd);
+                    if(settles)
+                        Flakes[FlakeCount - 1].Sprite = 1;
+                }
                 else
                     AddLoose(x - dir * body * Rand(0.5f, 1.1f), l.Top - Rand(3f, 12f) * Scale, -dir * Rand(10f, 90f) * Scale, -Rand(60f, 190f) * Scale, true, 0.15f, l.Hwnd);
             }
