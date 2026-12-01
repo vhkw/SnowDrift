@@ -442,7 +442,7 @@ internal sealed class SnowApp : ApplicationContext
         {
             bool news = latest != _available;
             _available = latest;
-            _updateItem.Text = "Install update " + latest;
+            OfferUpdate(latest);
             if(news && !asked)
                 Notify("Version " + latest + " is available. Click the snowflake and choose Install update.");
         }
@@ -477,8 +477,15 @@ internal sealed class SnowApp : ApplicationContext
 
         _updateBusy = false;
         StopBusy();
-        _updateItem.Text = "Install update " + _available;
+        OfferUpdate(_available);
         Notify(problem);
+    }
+
+    // Words the update row as an offer to install the given version, flagged "New" at its right-hand end.
+    void OfferUpdate(Version version)
+    {
+        _updateItem.Text = "Install update " + version;
+        _updateItem.ShortcutKeyDisplayString = "New";
     }
 
     // Shows a "working on it" message in the update item, with dots that keep moving so it is plainly alive.
@@ -487,6 +494,7 @@ internal sealed class SnowApp : ApplicationContext
         // The item's text is set once, to the longest form of the message, and then left alone, so the
         // menu measures itself once and nothing in it moves. Only what is drawn changes with the dots.
         _updateItem.Text = text + "...";
+        _updateItem.ShortcutKeyDisplayString = null;
         _menu.MinimumSize = new Size(_menu.Width, 0);
 
         _busyText = text;
