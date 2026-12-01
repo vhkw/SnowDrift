@@ -479,14 +479,14 @@ internal sealed class SnowApp : ApplicationContext
 
     // ---------------------------------------------------------------- updates
 
-    // Runs a few seconds after the app starts and then every four hours. With automatic updates on, a
+    // Runs a few seconds after the app starts and then every half hour. With automatic updates on, a
     // newer version is downloaded and swapped in without anyone having to do anything: the app restarts
     // itself on the new version, which takes a few seconds. The one thing it waits for is a frozen
     // screen, so that it never restarts in the middle of someone scraping frost; it then looks again
     // every two minutes until the screen is clear.
     void OnUpdateTimer(object? sender, EventArgs e)
     {
-        _updateTimer.Interval = 4 * 60 * 60 * 1000;
+        _updateTimer.Interval = 30 * 60 * 1000;
         Updater.RemoveOldCopy();
 
         // The first time round after an update, say so, since the snow will have started afresh.
