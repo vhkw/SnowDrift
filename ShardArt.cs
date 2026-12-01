@@ -7,7 +7,7 @@ namespace SnowDrift;
 internal static class ShardArt
 {
     // How much bigger than its design grid a shaving is drawn.
-    public const float Size = 1.7f;
+    public const float Size = 1.35f;
 
     // The first four are light shavings and the last two are heavier chips.
     public const int Shavings = 4;
@@ -38,7 +38,7 @@ internal static class ShardArt
         if(x < -5f || x > 5f)
             return 0u;
 
-        float thick = x < -2.2f ? (x + 5f) / 2.8f * 1.5f : 1.5f * (5f - x) / 7.2f;
+        float thick = x < -2.2f ? (x + 5f) / 2.8f * 0.95f : 0.95f * (5f - x) / 7.2f;
         float above = thick * (0.75f + 0.25f * MathF.Sin(x * 2.3f)), below = thick * 0.55f;
         if(y < -above || y > below)
             return 0u;
@@ -53,8 +53,8 @@ internal static class ShardArt
             return 0u;
 
         float middle = x < 0.8f ? 0.9f - (x + 4.8f) * 0.32f : -0.9f + (x - 0.8f) * 0.42f;
-        float thick = 0.35f + 0.75f * (x + 4.8f) / 9.6f * (4.8f - x) / 2.6f;
-        thick = MathF.Min(thick, 1.15f);
+        float thick = 0.25f + 0.45f * (x + 4.8f) / 9.6f * (4.8f - x) / 2.6f;
+        thick = MathF.Min(thick, 0.7f);
         float off = MathF.Abs(y - middle);
 
         return off > thick ? 0u : off > thick * 0.5f ? Edge : Core;
@@ -64,12 +64,12 @@ internal static class ShardArt
     // it left the blade and tapering to nothing at the other end.
     static uint TightCurl(float x, float y)
     {
-        return Wound(x, y, 1.1f, 2.6f, 4.9f, 0.75f);
+        return Wound(x, y, 1.1f, 2.6f, 4.9f, 0.48f);
     }
 
     static uint LooseCurl(float x, float y)
     {
-        return Wound(x, y, 2.2f, 3.9f, 3.4f, 0.7f);
+        return Wound(x, y, 2.2f, 3.9f, 3.4f, 0.45f);
     }
 
     // A strip that starts "inner" from the middle and winds out to "outer" over "sweep" radians,

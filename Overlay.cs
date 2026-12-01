@@ -635,7 +635,7 @@ internal sealed unsafe class Overlay : Form
 
         // No two are alike: each has its own size and proportions, and half are mirror images.
         // (These are worked out from a number each piece keeps for its whole life, so they never change mid-fall.)
-        float size = 0.6f + 0.75f * Frac(f.Phase * 7.31f);
+        float size = 0.5f + 0.6f * Frac(f.Phase * 7.31f);
         float squash = 0.7f + 0.6f * Frac(f.Phase * 3.17f);
         BlitPart(_shards[f.Shape - 1], f.X, f.Y, f.Turn, size, size * squash, Frac(f.Phase * 11.9f) < 0.5f, null, int.MaxValue, glint * f.Alpha / 255f);
     }

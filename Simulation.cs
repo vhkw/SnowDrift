@@ -810,7 +810,7 @@ internal sealed class Simulation
                 f.Shape = (byte)(chip ? _rng.Next(ShardArt.Shavings + 1, ShardArt.Shavings + 3) : _rng.Next(1, ShardArt.Shavings + 1));
                 f.Turn = Rand(0f, 360f);
                 f.TurnRate = (chip ? Rand(420f, 900f) : Rand(160f, 560f)) * (Rand() < 0.5f ? -1f : 1f);
-                f.Sprite = (byte)(chip ? 5 : 3);     // how much it adds to the pile when it lands
+                f.Sprite = (byte)(chip ? 4 : 2);     // how much it adds to the pile when it lands
                 f.Alpha = 240;
                 f.Grace = 0.25f;
             }
