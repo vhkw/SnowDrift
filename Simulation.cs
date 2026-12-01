@@ -140,12 +140,13 @@ internal sealed class Simulation
     public const int PenguinDiving = 4;     // throws itself forward onto its belly
     public const int PenguinSliding = 5;    // slides the rest of the window, pushing the snow
     public const int PenguinGettingUp = 6;  // gets back on its feet at the far end
-    public const int PenguinShaking = 7;    // shakes itself off
-    public const int PenguinLeaving = 8;    // drops back out of sight
+    public const int PenguinSpreading = 7;  // throws its flippers wide
+    public const int PenguinFalling = 8;    // topples over backwards and vanishes in a puff of snow
     public const float PenguinRiseTime = 0.45f;
     public const float PenguinDiveTime = 0.3f;
+    public const float PenguinFallTime = 0.6f;
     const float PenguinWaddleTime = 0.7f;
-    const float PenguinShakeTime = 0.7f;
+    const float PenguinSpreadTime = 0.5f;
     const float PenguinTopSpeed = 270f;     // pixels per second at 100% scaling
     const float PenguinAt = 0.5f;           // a penguin comes when a window's drift averages this share of its maximum
 
@@ -847,18 +848,25 @@ internal sealed class Simulation
 
             case PenguinGettingUp:
                 if(l.PenguinT >= PenguinDiveTime)
-                    NextPenguinStage(l, PenguinShaking);
+                    NextPenguinStage(l, PenguinSpreading);
                 break;
 
-            case PenguinShaking:
-                if(l.PenguinT >= PenguinShakeTime)
-                    NextPenguinStage(l, PenguinLeaving);
+            case PenguinSpreading:
+                if(l.PenguinT >= PenguinSpreadTime)
+                    NextPenguinStage(l, PenguinFalling);
                 break;
 
             default:
-                if(l.PenguinT >= PenguinRiseTime)
+                if(l.PenguinT >= PenguinFallTime)
                 {
-                    // Gone. The next visit runs the other way.
+                    // It lands out of sight with a puff of snow. The next visit runs the other way.
+                    int at = Math.Clamp((int)l.PenguinPos, 0, n - 1);
+                    if(!l.Covered[at])
+                    {
+                        for(int i = 0; i < 26; i++)
+                            AddLoose(l.Left + l.PenguinPos - dir * Rand(0f, 16f) * Scale, l.Top - Rand(0f, 6f) * Scale, Rand(-100f, 100f) * Scale, -Rand(90f, 240f) * Scale, true, 0.15f, l.Hwnd);
+                    }
+
                     l.PenguinState = 0;
                     l.PenguinDir = -dir;
                 }

@@ -20,6 +20,13 @@ internal static class PenguinArt
     public const int WalkFrames = 4;
     public const int RunFrames = 6;
     public const int DiveFrames = 3;
+    public const int FallFrames = 3;
+
+    // Where each group of frames starts in the list that BuildPoses returns.
+    public const int RunStart = WalkFrames;
+    public const int DiveStart = RunStart + RunFrames;
+    public const int SpreadFrame = DiveStart + DiveFrames;
+    public const int FallStart = SpreadFrame + 1;
 
     public static uint[] BuildStanding(float scale, out int width, out int height)
     {
@@ -31,7 +38,8 @@ internal static class PenguinArt
         return Rasterize(SlideWidth, SlideHeight, scale * Size, Sliding, out width, out height);
     }
 
-    // The frames of the run-up, in order: walking, then running, then diving forward onto its belly.
+    // Every moving frame, in order: walking, running, diving forward onto its belly, then the finish,
+    // where it throws its flippers wide and topples over backwards.
     public static uint[][] BuildPoses(float scale, out int width, out int height)
     {
         width = 0;
@@ -61,6 +69,17 @@ internal static class PenguinArt
         {
             float tilt = tilts[i];
             frames.Add(Rasterize(PoseWidth, PoseHeight, scale * Size, (x, y) => Pose(x, y, tilt, 0f, 0f, 0f, 70f, true), out width, out height));
+        }
+
+        // Flippers flung wide, standing tall.
+        frames.Add(Rasterize(PoseWidth, PoseHeight, scale * Size, (x, y) => Pose(x, y, 0f, 0f, 0f, 0f, 115f, true, 115f), out width, out height));
+
+        // Toppling backwards, flippers still out and feet coming up off the ground.
+        float[] falls = { -28f, -58f, -86f };
+        for(int i = 0; i < FallFrames; i++)
+        {
+            float tilt = falls[i];
+            frames.Add(Rasterize(PoseWidth, PoseHeight, scale * Size, (x, y) => Pose(x, y, tilt, 0f, 0f, 0f, 125f, true, 125f), out width, out height));
         }
 
         return frames.ToArray();
@@ -150,8 +169,9 @@ internal static class PenguinArt
     }
 
     // The penguin without its feet, on the same 16 x 22 grid. Front-most shapes come first.
-    // "wing" is how far the flipper is swept back, in degrees.
-    static uint Body(float x, float y, float wing)
+    // "wing" is how far the near flipper is swept back, in degrees. "farWing" raises the flipper on the
+    // far side out in front by that many degrees; 0 leaves it tucked out of sight behind the body.
+    static uint Body(float x, float y, float wing, float farWing = 0f)
     {
         if(Oval(x, y, 10.7f, 5.0f, 0.75f, 0.75f))
             return Eye;
@@ -177,7 +197,21 @@ internal static class PenguinArt
             return Dark;
         if(Oval(x, y, 8f, 13f, 6f, 8.2f))
             return Dark;
-        if(Oval(x, y, 8.6f, 5.6f, 5.3f, 5.3f) || Oval(x, y, 8f, 13f, 6.6f, 8.8f) || Oval(fx, fy, 0f, 4f, 2.1f, 5.6f))
+
+        // The far flipper is behind the body, so only the part sticking out past it shows.
+        float gx = 0f, gy = 100f;
+        if(farWing != 0f)
+        {
+            float far = -farWing * MathF.PI / 180f;
+            float vx = x - 11.6f;
+            float vy = y - 9.5f;
+            gx = vx * MathF.Cos(far) + vy * MathF.Sin(far);
+            gy = -vx * MathF.Sin(far) + vy * MathF.Cos(far);
+            if(Oval(gx, gy, 0f, 4f, 1.5f, 5f))
+                return Wing;
+        }
+
+        if(Oval(x, y, 8.6f, 5.6f, 5.3f, 5.3f) || Oval(x, y, 8f, 13f, 6.6f, 8.8f) || Oval(fx, fy, 0f, 4f, 2.1f, 5.6f) || Oval(gx, gy, 0f, 4f, 2.1f, 5.6f))
             return Rim;
 
         return 0;
@@ -186,7 +220,7 @@ internal static class PenguinArt
     // One frame of movement on the 36 x 28 pose canvas. The body is tipped forward by "tilt" degrees about
     // its hips. With free feet, "phase" says where in the step it is, "stride" how far each foot reaches
     // and "lift" how high it comes off the ground. In a dive the feet stay attached and trail behind.
-    static uint Pose(float x, float y, float tilt, float phase, float stride, float lift, float wing, bool feetAttached)
+    static uint Pose(float x, float y, float tilt, float phase, float stride, float lift, float wing, bool feetAttached, float farWing = 0f)
     {
         if(!feetAttached)
         {
@@ -210,7 +244,7 @@ internal static class PenguinArt
         if(feetAttached && (Oval(bx, by, 6.2f, 21.1f, 2.5f, 0.9f) || Oval(bx, by, 10.6f, 21.1f, 2.5f, 0.9f)))
             return Orange;
 
-        return Body(bx, by, wing);
+        return Body(bx, by, wing, farWing);
     }
 
     // Belly-sliding pose on a 26 x 12 grid, head first.

@@ -243,6 +243,8 @@ internal sealed class SnowApp : ApplicationContext
     {
         if(_available == null && !_updateBusy)
             _updateItem.Text = "Check for updates";
+        if(!_updateBusy)
+            _menu.MinimumSize = Size.Empty;
     }
 
     // "Start with Windows" is a single entry in the current user's list of start-up programs.
@@ -350,7 +352,7 @@ internal sealed class SnowApp : ApplicationContext
         }
 
         _updateBusy = false;
-        _dotsTimer.Stop();
+        StopBusy();
 
         if(latest != null && latest > Updater.Current)
         {
@@ -390,7 +392,7 @@ internal sealed class SnowApp : ApplicationContext
         }
 
         _updateBusy = false;
-        _dotsTimer.Stop();
+        StopBusy();
         _updateItem.Text = "Install update " + _available;
         Notify(problem);
     }
@@ -398,6 +400,15 @@ internal sealed class SnowApp : ApplicationContext
     // Shows a "working on it" message in the update item, with dots that keep moving so it is plainly alive.
     void StartBusy(string text)
     {
+        // Size the item for the longest form of the message and hold it there, so the menu keeps one
+        // width while the dots come and go.
+        _updateItem.AutoSize = true;
+        _updateItem.Text = text + "...";
+        Size widest = _updateItem.GetPreferredSize(Size.Empty);
+        _updateItem.AutoSize = false;
+        _updateItem.Size = new Size(Math.Max(widest.Width, _updateItem.Width), Math.Max(widest.Height, _updateItem.Height));
+        _menu.MinimumSize = new Size(_menu.Width, 0);
+
         _busyText = text;
         _dots = 0;
         _dotsTimer.Interval = 350;
@@ -407,11 +418,19 @@ internal sealed class SnowApp : ApplicationContext
         OnDotsTick(null, EventArgs.Empty);
     }
 
-    // One dot, two dots, three dots, and round again. Spaces fill the gap so the menu does not change width.
+    // The item goes back to sizing itself to its text. The menu is still not allowed to get narrower
+    // until it is closed, so the answer appearing does not make it jump either.
+    void StopBusy()
+    {
+        _dotsTimer.Stop();
+        _updateItem.AutoSize = true;
+    }
+
+    // One dot, two dots, three dots, and round again.
     void OnDotsTick(object? sender, EventArgs e)
     {
         _dots = _dots % 3 + 1;
-        _updateItem.Text = _busyText + new string('.', _dots) + new string(' ', 3 - _dots);
+        _updateItem.Text = _busyText + new string('.', _dots);
     }
 
     void Notify(string message)
