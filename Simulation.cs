@@ -18,6 +18,7 @@ internal struct Flake
     public byte Sprite;     // which size of flake to draw (0 = smallest)
     public byte Alpha;      // how opaque the flake is
     public bool Lands;      // false = falls in front of windows and only settles on the floor
+    public bool Fading;     // true = spray thrown up by the snowplow: it fades out in the air and never lands
 }
 
 // Spots a window being shaken: several quick back-and-forth swings in a row.
@@ -78,6 +79,12 @@ internal sealed class Ledge
     public float SpillLeft, SpillRight;          // snow that has slid off each end
     public ShakeDetector ShakeX, ShakeY;
 
+    // Snowplow. Only floors have one.
+    public bool PlowActive;
+    public float PlowX;                          // where the blade meets the snow, in overlay pixels
+    public int PlowDir = 1;                      // 1 = driving right, -1 = driving left
+    public float PlowCarried;                    // snow scraped up and not yet set down ahead of the blade
+
     public int Width => Right - Left;
 }
 
@@ -95,6 +102,11 @@ internal sealed class Simulation
     const float FloorMaxSnow = 55f;     // tallest drift on the floor
     const float CursorRadius = 9f;      // size of the hole the cursor cuts
     const float Gravity = 520f;
+    const float PlowTrigger = 0.4f;     // the plow comes out when the floor drift averages this share of its maximum
+    const float PlowSpeed = 150f;       // pixels per second at 100% scaling
+    const float PlowMound = 24f;        // height of the heap pushed along in front of the blade
+    const float PlowReach = 70f;        // how far ahead of the blade that heap stretches
+    const float PlowResidue = 1.5f;     // thin layer of snow left behind
 
     public readonly Flake[] Flakes = new Flake[MaxFlakes];
     public int FlakeCount;
@@ -161,6 +173,16 @@ internal sealed class Simulation
             Array.Clear(l.H);
     }
 
+    // Sends a snowplow across the bottom of every monitor straight away.
+    public void SendPlows()
+    {
+        foreach(Ledge l in Ledges)
+        {
+            if(l.IsFloor)
+                StartPlow(l);
+        }
+    }
+
     public void Step(float dt, List<TrackedWindow> windows, Point origin, Point cursor)
     {
         _time += dt;
@@ -173,6 +195,12 @@ internal sealed class Simulation
 
         foreach(Ledge l in Ledges)
             Settle(l);
+
+        foreach(Ledge l in Ledges)
+        {
+            if(l.IsFloor)
+                RunPlow(l, dt);
+        }
     }
 
     // ---------------------------------------------------------------- flakes
@@ -275,7 +303,15 @@ internal sealed class Simulation
             f.Y += f.Vy * dt;
 
             bool remove = false;
-            if(f.Grace > 0f)
+            if(f.Fading)
+            {
+                int alpha = f.Alpha - (int)(280f * dt) - 1;
+                if(alpha <= 8)
+                    remove = true;
+                else
+                    f.Alpha = (byte)alpha;
+            }
+            else if(f.Grace > 0f)
                 f.Grace -= dt;
             else if(f.Vy > 0f && TryLand(ref f, y0))
                 remove = true;
@@ -455,6 +491,135 @@ internal sealed class Simulation
 
         l.SpillLeft = 0f;
         l.SpillRight = 0f;
+    }
+
+    // ---------------------------------------------------------------- snowplow
+
+    void StartPlow(Ledge l)
+    {
+        if(l.PlowActive)
+            return;
+
+        l.PlowActive = true;
+        l.PlowCarried = 0f;
+        l.PlowX = l.PlowDir > 0 ? l.Left - 2f : l.Right + 2f;
+    }
+
+    void RunPlow(Ledge l, float dt)
+    {
+        if(!l.PlowActive)
+        {
+            // Time to plow once the drift along the bottom of this monitor is deep enough on average.
+            float total = 0f;
+            foreach(float h in l.H)
+                total += h;
+
+            if(total / l.Width >= PlowTrigger * l.MaxH)
+                StartPlow(l);
+
+            return;
+        }
+
+        int dir = l.PlowDir;
+        float length = PlowArt.Width * Scale;
+        l.PlowX += dir * PlowSpeed * Scale * dt;
+
+        // Finished once the whole truck has driven off the far edge. The next run goes the other way.
+        if(dir > 0 ? l.PlowX - length > l.Right : l.PlowX + length < l.Left)
+        {
+            l.PlowActive = false;
+            l.PlowDir = -dir;
+            l.PlowCarried = 0f;
+            return;
+        }
+
+        // Scrape everything from the blade back to the tail of the truck down to a thin layer.
+        float residue = PlowResidue * Scale;
+        int blade = (int)l.PlowX - l.Left;
+        int tail = blade - dir * (int)length;
+        int from = Math.Max(0, Math.Min(blade, tail));
+        int to = Math.Min(l.H.Length - 1, Math.Max(blade, tail));
+        for(int k = from; k <= to; k++)
+        {
+            if(l.H[k] > residue)
+            {
+                l.PlowCarried += l.H[k] - residue;
+                l.H[k] = residue;
+            }
+        }
+
+        // Set the scraped snow down just ahead of the blade as a wedge-shaped heap, which the blade
+        // then scrapes up again next frame. The effect is a heap that travels along in front of the plow.
+        // The wedge is made as big as the scraped snow allows, up to the height of the blade.
+        int reach = (int)(PlowReach * Scale);
+        float mound = PlowMound * Scale;
+        float low = 0f, high = mound;
+        for(int i = 0; i < 12; i++)
+        {
+            float mid = (low + high) / 2f;
+            if(HeapNeeds(l, blade, dir, reach, mound, mid, false) <= l.PlowCarried)
+                low = mid;
+            else
+                high = mid;
+        }
+
+        l.PlowCarried = MathF.Max(0f, l.PlowCarried - HeapNeeds(l, blade, dir, reach, mound, low, true));
+
+        // Whatever does not fit in the heap is thrown up and forward as spray, and is gone.
+        float flake = 9f * Scale * Scale;
+        for(int n = 0; n < 4 && l.PlowCarried >= flake; n++)
+        {
+            l.PlowCarried -= flake;
+            AddSpray(l.PlowX + dir * Rand(0f, 6f) * Scale, l.Top - mound * Rand(0.5f, 1.1f), dir);
+        }
+
+        if(l.PlowCarried > 40f * flake)
+            l.PlowCarried = 40f * flake;
+
+        l.Active = 40;
+    }
+
+    // How much snow it takes to build a heap of the given height ahead of the blade, on top of what is
+    // already lying there. With "build" set, it also puts that snow in place.
+    float HeapNeeds(Ledge l, int blade, int dir, int reach, float mound, float height, bool build)
+    {
+        float needed = 0f;
+        float length = height * reach / mound;
+        for(int j = 0; j < length; j++)
+        {
+            int k = blade + dir * (j + 1);
+            if(k < 0 || k >= l.H.Length)
+                break;
+
+            float target = height * (1f - j / length);
+            if(l.H[k] < target)
+            {
+                needed += target - l.H[k];
+                if(build)
+                    l.H[k] = target;
+            }
+        }
+
+        return needed;
+    }
+
+    void AddSpray(float x, float y, int dir)
+    {
+        if(FlakeCount >= MaxFlakes)
+            return;
+
+        Flake f = default;
+        f.X = x;
+        f.Y = y;
+        f.Vx = dir * Rand(120f, 380f) * Scale;
+        f.Vy = -Rand(80f, 230f) * Scale;
+        f.Term = Rand(150f, 220f) * Scale;
+        f.Phase = Rand(0f, MathF.Tau);
+        f.Sway = 0.2f;
+        f.Sprite = (byte)_rng.Next(1, 5);
+        f.Alpha = (byte)Rand(200f, 255f);
+        f.Fading = true;
+        Flakes[FlakeCount++] = f;
     }
 
     // ---------------------------------------------------------------- windows

@@ -16,6 +16,8 @@ internal sealed unsafe class Overlay : Form
     Point _origin;
     readonly Sprite[] _sprites = new Sprite[Simulation.SpriteCount];
     uint[] _shade = new uint[1];
+    uint[] _plow = Array.Empty<uint>();
+    int _plowW, _plowH;
     readonly List<Rectangle> _dirty = new();
 
     public Overlay()
@@ -120,6 +122,8 @@ internal sealed unsafe class Overlay : Form
             _sprites[i] = s;
         }
 
+        _plow = PlowArt.Build(scale, out _plowW, out _plowH);
+
         // Drifts are white at the surface and very slightly blue-grey deeper down, which gives them some body.
         int depth = Math.Max(8, (int)(60f * scale));
         _shade = new uint[depth];
@@ -130,6 +134,46 @@ internal sealed unsafe class Overlay : Form
             uint g = (uint)(255f - 22f * t);
             uint b = (uint)(255f - 6f * t);
             _shade[i] = 0xFF000000u | (r << 16) | (g << 8) | b;
+        }
+    }
+
+    // The snowplow truck, drawn standing on its floor with its blade at the plow's position.
+    void DrawPlow(Ledge l)
+    {
+        int x0 = l.PlowDir > 0 ? (int)l.PlowX - _plowW : (int)l.PlowX;
+        int y0 = l.Top - _plowH;
+        _dirty.Add(new Rectangle(x0, y0, _plowW, _plowH));
+
+        for(int y = 0; y < _plowH; y++)
+        {
+            int py = y0 + y;
+            if((uint)py >= (uint)_h)
+                continue;
+
+            for(int x = 0; x < _plowW; x++)
+            {
+                // Stay inside this floor's own monitor, so the truck disappears at the screen edge.
+                int px = x0 + x;
+                if(px < l.Left || px >= l.Right || (uint)px >= (uint)_w)
+                    continue;
+
+                // Driving left, the picture is read back to front, which mirrors it.
+                uint s = _plow[y * _plowW + (l.PlowDir > 0 ? x : _plowW - 1 - x)];
+                uint a = s >> 24;
+                if(a == 0)
+                    continue;
+
+                uint* p = _px + (nint)py * _w + px;
+                uint d = *p;
+                uint inv = 255u - a;
+                uint sr = ((s >> 16) & 0xFF) * a / 255u;
+                uint sg = ((s >> 8) & 0xFF) * a / 255u;
+                uint sb = (s & 0xFF) * a / 255u;
+                *p = ((a + (d >> 24) * inv / 255u) << 24)
+                    | ((sr + ((d >> 16) & 0xFF) * inv / 255u) << 16)
+                    | ((sg + ((d >> 8) & 0xFF) * inv / 255u) << 8)
+                    | (sb + (d & 0xFF) * inv / 255u);
+            }
         }
     }
 
@@ -147,6 +191,12 @@ internal sealed unsafe class Overlay : Form
         {
             if(!IsHidden(hidden, (l.Left + l.Right) / 2, l.Top - 1))
                 DrawLedge(l);
+        }
+
+        foreach(Ledge l in sim.Ledges)
+        {
+            if(l.PlowActive && !IsHidden(hidden, (l.Left + l.Right) / 2, l.Top - 1))
+                DrawPlow(l);
         }
 
         for(int i = 0; i < sim.FlakeCount; i++)

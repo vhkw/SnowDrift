@@ -164,6 +164,7 @@ internal sealed class SnowApp : ApplicationContext
         }
 
         menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add("Send the snowplow", null, (s, e) => _sim.SendPlows());
         menu.Items.Add("Clear settled snow", null, (s, e) => _sim.ClearSnow());
 
         // If the app file has been moved since this was switched on, point Windows at where it is now.

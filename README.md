@@ -1,6 +1,6 @@
 # SnowDrift
 
-Falling snow for the Windows desktop. Snow settles on the tops of open windows and on the bottom of each monitor. Moving the cursor through a drift knocks it loose, and shaking a window drops its snow.
+Falling snow for the Windows desktop. Snow settles on the tops of open windows and on the bottom of each monitor. Moving the cursor through a drift knocks it loose, and shaking a window drops its snow. When the snow along the bottom of a monitor gets deep enough, a small snowplow drives across and clears it.
 
 ## Install
 
@@ -8,7 +8,7 @@ Falling snow for the Windows desktop. Snow settles on the tops of open windows a
 - Double-click it. Nothing else needs installing.
 - The first time, Windows shows a blue "Windows protected your PC" box because the file is not digitally signed. Click "More info", then "Run anyway".
 
-A snowflake icon appears in the system tray (the row of small icons by the clock). Right-click it to pause, change the amount of snow, clear settled snow, switch on "Start with Windows", check for updates, or exit. Hovering over the icon shows the version number.
+A snowflake icon appears in the system tray (the row of small icons by the clock). Right-click it to pause, change the amount of snow, send the snowplow, clear settled snow, switch on "Start with Windows", check for updates, or exit. Hovering over the icon shows the version number.
 
 Keep `SnowDrift.exe` somewhere ordinary such as Documents, Desktop or Downloads, not inside Program Files, so that it can update itself.
 
@@ -35,6 +35,7 @@ dotnet run -c Release
 - `Program.cs` — start-up, the tray icon and the frame timer
 - `Updater.cs` — finds newer releases on GitHub and installs them
 - `Overlay.cs` — the transparent click-through window and all drawing
-- `Simulation.cs` — flakes, drifts, the cursor and shake behaviour; tuning values are at the top of the `Simulation` class
+- `PlowArt.cs` — draws the snowplow truck from simple shapes
+- `Simulation.cs` — flakes, drifts, the snowplow, the cursor and shake behaviour; tuning values are at the top of the `Simulation` class
 - `WindowTracker.cs` — finds open windows and their stacking order
 - `Native.cs` — declarations for the Windows functions used
